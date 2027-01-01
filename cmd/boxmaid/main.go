@@ -18,7 +18,7 @@ import (
 )
 
 // Overridden by release builds with -ldflags '-X main.version=…'.
-var version = "0.1.1"
+var version = "0.2.0"
 
 type terminal struct {
 	input, output bool

@@ -2,7 +2,7 @@
 
 Boxmaid turns Mermaid source into terminal text, offline. This page covers the command line first, then the Go and Rust libraries.
 
-`-json`, `-strict` and flags after filenames need a version newer than 0.1.1. Check with `boxmaid -version`.
+`-json`, `-strict` and flags after filenames need version 0.2.0 or later. Check with `boxmaid -version`.
 
 ## The command to use
 

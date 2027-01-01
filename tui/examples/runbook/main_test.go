@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rickthegreatest/boxmaid"
@@ -21,15 +21,15 @@ func TestRunbookNavigationAndViewport(t *testing.T) {
 		}
 	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 96, Height: 28})
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
-	view := ansi.Strip(next.View())
+	next, _ = next.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	next, _ = next.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+	view := ansi.Strip(next.View().Content)
 	if !strings.Contains(view, "Mermaid source") || !strings.Contains(view, "CLI->>API: GET /orders") {
 		t.Fatalf("source navigation failed:\n%s", view)
 	}
 	for _, size := range [][2]int{{96, 28}, {54, 18}, {24, 10}} {
 		next, _ = next.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		lines := strings.Split(next.View(), "\n")
+		lines := strings.Split(next.View().Content, "\n")
 		if len(lines) > size[1] {
 			t.Fatalf("view exceeds height %d", size[1])
 		}

@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rickthegreatest/boxmaid/tui"
@@ -45,7 +45,7 @@ func newModel() (model, error) {
 	return m, m.diagram.Err()
 }
 
-func (m model) Init() tea.Cmd { return nil }
+func (m model) Init() tea.Cmd { return m.diagram.Init() }
 
 func (m model) dimensions() (width, height int) {
 	width = max(0, m.width-4)
@@ -60,7 +60,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.diagram.SetSize(m.dimensions())
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		key := msg.String()
 		switch key {
 		case "q", "esc", "ctrl+c":
@@ -74,7 +74,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if m.source {
+	if _, key := msg.(tea.KeyPressMsg); key && m.source {
 		return m, nil
 	}
 	var cmd tea.Cmd
@@ -82,7 +82,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
+	v := tea.NewView(m.content())
+	v.AltScreen, v.MouseMode = true, tea.MouseModeCellMotion
+	return v
+}
+
+func (m model) content() string {
 	if m.width <= 4 || m.height <= 0 {
 		return ""
 	}
@@ -130,7 +136,7 @@ func (m model) View() string {
 func main() {
 	m, err := newModel()
 	if err == nil {
-		_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+		_, err = tea.NewProgram(m).Run()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

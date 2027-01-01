@@ -4,7 +4,7 @@ Small, reproducible diagram fixes are especially welcome. Include the source, re
 
 ## What tools do I need?
 
-Go 1.24+ for the full workspace (the core alone supports 1.22), Rust 1.88+, and Python 3.9+ for repository/release scripts. The Go core has no third-party dependencies. Rust uses `regex`, with optional Ratatui. Work from the repository root unless a command says otherwise.
+Go 1.26+ for the full workspace (the core alone supports 1.22), Rust 1.88+, and Python 3.9+ for repository/release scripts. The Go core has no third-party dependencies. Rust uses `regex`, with optional Ratatui. Work from the repository root unless a command says otherwise.
 
 `go.work` resolves the core and TUI module locally, including the first unreleased core version. `tui/go.mod` has a real tagged dependency and no local replacement, so downstream consumers can use it normally after publication.
 

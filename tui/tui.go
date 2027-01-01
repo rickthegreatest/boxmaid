@@ -11,8 +11,8 @@ package tui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rickthegreatest/boxmaid"
@@ -21,10 +21,11 @@ import (
 // Styles maps roles to lipgloss styles.
 type Styles map[boxmaid.Role]lipgloss.Style
 
-// DefaultStyles follow the terminal's background, dark or light.
-func DefaultStyles() Styles {
+// DefaultStyles suit a dark or a light terminal background.
+func DefaultStyles(dark bool) Styles {
+	pick := lipgloss.LightDark(dark)
 	c := func(light, dark string) lipgloss.Style {
-		return lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: light, Dark: dark})
+		return lipgloss.NewStyle().Foreground(pick(lipgloss.Color(light), lipgloss.Color(dark)))
 	}
 	return Styles{
 		boxmaid.RoleTitle:        lipgloss.NewStyle().Bold(true),
@@ -107,14 +108,18 @@ type KeyMap struct {
 // DefaultKeyMap: arrows and vim keys.
 var DefaultKeyMap = KeyMap{
 	Up: []string{"up", "k"}, Down: []string{"down", "j"}, Left: []string{"left", "h"}, Right: []string{"right", "l"},
-	PageUp: []string{"pgup", "ctrl+u"}, PageDown: []string{"pgdown", "ctrl+d", " "}, Home: []string{"home", "g"}, End: []string{"end", "G"},
+	PageUp: []string{"pgup", "ctrl+u"}, PageDown: []string{"pgdown", "ctrl+d", "space"}, Home: []string{"home", "g"}, End: []string{"end", "G"},
 }
 
 // Model is a diagram you can pan around. It redraws to fit when its width
 // changes (wrapping labels, turning wide flowcharts), and pans with the
 // keys and the mouse wheel when the result is still larger than the view.
+//
+// It starts with the styles for a dark background. Return its Init command
+// from yours and pass it every message, and it switches to the light ones
+// when the terminal says its background is light.
 type Model struct {
-	Styles  Styles
+	Styles  Styles // change with SetStyles
 	KeyMap  KeyMap
 	Options boxmaid.Options // Width is managed by the model
 
@@ -122,12 +127,13 @@ type Model struct {
 	pic        *boxmaid.Picture
 	lines      []string
 	err        error
+	styled     bool // SetStyles was called
 	w, h, x, y int
 }
 
 // New makes a view of the diagram in src.
 func New(src string) Model {
-	m := Model{Styles: DefaultStyles(), KeyMap: DefaultKeyMap}
+	m := Model{Styles: DefaultStyles(true), KeyMap: DefaultKeyMap}
 	m.SetSource(src)
 	return m
 }
@@ -138,8 +144,14 @@ func (m *Model) SetSource(src string) {
 	m.render()
 }
 
-// SetStyles applies styles immediately without repeating layout.
+// SetStyles applies styles immediately without repeating layout. They stay
+// whatever the terminal's background is.
 func (m *Model) SetStyles(styles Styles) {
+	m.styled = true
+	m.restyle(styles)
+}
+
+func (m *Model) restyle(styles Styles) {
 	m.Styles = styles
 	if m.pic != nil {
 		m.lines = Lines(m.pic, styles)
@@ -203,14 +215,19 @@ func has(keys []string, k string) bool {
 	return false
 }
 
-// Init does nothing; the model needs no commands.
-func (m Model) Init() tea.Cmd { return nil }
+// Init asks the terminal for its background color, to choose the styles.
+func (m Model) Init() tea.Cmd { return tea.RequestBackgroundColor }
 
-// Update pans with keys and the mouse wheel. The containing application
+// Update pans with keys and the mouse wheel, which the containing
+// application enables with MouseMode in its tea.View. The containing application
 // calls SetSize with the space allocated to the diagram on window resize.
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		if !m.styled {
+			m.restyle(DefaultStyles(msg.IsDark()))
+		}
+	case tea.KeyPressMsg:
 		k := msg.String()
 		switch {
 		case has(m.KeyMap.Up, k):
@@ -230,15 +247,15 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		case has(m.KeyMap.End, k):
 			m.y = 1 << 30
 		}
-	case tea.MouseMsg:
+	case tea.MouseWheelMsg:
 		switch msg.Button {
-		case tea.MouseButtonWheelUp:
+		case tea.MouseWheelUp:
 			m.y -= 3
-		case tea.MouseButtonWheelDown:
+		case tea.MouseWheelDown:
 			m.y += 3
-		case tea.MouseButtonWheelLeft:
+		case tea.MouseWheelLeft:
 			m.x -= 4
-		case tea.MouseButtonWheelRight:
+		case tea.MouseWheelRight:
 			m.x += 4
 		}
 	}

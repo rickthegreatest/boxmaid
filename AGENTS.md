@@ -10,7 +10,7 @@ Using Boxmaid rather than changing it? Read [docs/agents.md](docs/agents.md) ins
 scripts/check.sh
 ```
 
-It runs what CI runs on one platform (formatting, lint, tests, artwork, Go/Rust parity) in parallel, and prints output only for checks that fail. CI adds Linux, macOS, Windows and the minimum language versions: Go 1.22 for the core, Go 1.24 for `tui/`, Rust 1.88.
+It runs what CI runs on one platform (formatting, lint, tests, artwork, Go/Rust parity) in parallel, and prints output only for checks that fail. CI adds Linux, macOS, Windows and the minimum language versions: Go 1.22 for the core, Go 1.26 for `tui/`, Rust 1.88.
 
 For one area while working: `go test ./internal/renderer/`, or `cargo test --manifest-path rust/Cargo.toml --all-features sequence`.
 

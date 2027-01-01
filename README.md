@@ -29,7 +29,7 @@ The Go core has no third-party dependencies. The Rust core depends on `regex`; R
 
 ![The Boxmaid service runbook switches diagrams and toggles between rendered output and Mermaid source inside Bubble Tea.](docs/assets/runbook.gif)
 
-Run `go run ./tui/examples/runbook` from a checkout with Go 1.24+. Select a diagram with **1–3**, toggle its Mermaid source with **s**, and pan with arrows or **hjkl**. See the [walkthrough, static screenshots, and Ratatui capture](docs/demo.md) or the [complete example](tui/examples/runbook).
+Run `go run ./tui/examples/runbook` from a checkout with Go 1.26+. Select a diagram with **1–3**, toggle its Mermaid source with **s**, and pan with arrows or **hjkl**. See the [walkthrough, static screenshots, and Ratatui capture](docs/demo.md) or the [complete example](tui/examples/runbook).
 
 ## How do I try it?
 
@@ -49,7 +49,7 @@ You can also download a [prebuilt binary](https://github.com/rickthegreatest/box
 
 From a checkout, use `go run ./cmd/boxmaid docs/examples/pipeline.mmd` or `cargo run --manifest-path rust/Cargo.toml -- docs/examples/pipeline.mmd`.
 
-Both install a command named `boxmaid` and use the same flags. Go core/CLI requires Go 1.22+, Bubble Tea integration Go 1.24+, and Rust 1.88+.
+Both install a command named `boxmaid` and use the same flags. Go core/CLI requires Go 1.22+, Bubble Tea v2 integration Go 1.26+, and Rust 1.88+.
 
 ```sh
 printf 'flowchart LR\n  A[Source] --> B[Layout] --> C[Text]\n' | boxmaid
@@ -123,14 +123,14 @@ func draw(src string) error {
 
 `Picture` exposes `W`, `H`, and `Cells`. Each cell has a `Role`, `Color`, and `Bold` flag. `Theme.CellStyle` resolves styling for custom adapters. `ReplaceMermaid` transforms Markdown; `LiveURL` creates a fallback link. An unknown header returns `*UnsupportedError`; empty content returns `ErrEmpty`; malformed source encoding returns `ErrInvalidUTF8`.
 
-For **Bubble Tea**, add `github.com/rickthegreatest/boxmaid/tui`:
+For **Bubble Tea v2**, add `github.com/rickthegreatest/boxmaid/tui`:
 
 ```go
 m := tui.New(src)
 m.SetSize(width, height)                     // call when allocated space changes
-m.SetStyles(tui.DefaultStyles())             // immediately restyle the current picture
+// In Init:   return m.Init()                // picks dark or light styles
 // In Update: m, cmd = m.Update(msg)
-// In View:   m.View()
+// In View:   tea.NewView(m.View())
 ```
 
 The model supports arrows, `hjkl`, page keys, Home/End, and mouse-wheel panning. Its view keeps the allocated height. See the [runnable viewer](tui/examples/viewer/main.go).

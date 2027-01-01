@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/rickthegreatest/boxmaid/tui"
 )
@@ -18,14 +18,14 @@ type model struct {
 	name  string
 }
 
-func (m model) Init() tea.Cmd { return nil }
+func (m model) Init() tea.Cmd { return m.d.Init() }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.d.SetSize(msg.Width, msg.Height-2)
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "q" || msg.String() == "ctrl+c" || msg.String() == "esc" {
 			return m, tea.Quit
 		}
@@ -35,10 +35,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
 	x, y := m.d.Offset()
 	help := fmt.Sprintf("%s · column %d, row %d\n↑↓/hjkl pan · PgUp/PgDn page · Home/End · q quit", m.name, x+1, y+1)
-	return m.d.View() + "\n" + lipgloss.NewStyle().MaxWidth(m.width).Render(help)
+	v := tea.NewView(m.d.View() + "\n" + lipgloss.NewStyle().MaxWidth(m.width).Render(help))
+	v.AltScreen, v.MouseMode = true, tea.MouseModeCellMotion
+	return v
 }
 
 func main() {
@@ -56,7 +58,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	p := tea.NewProgram(model{d: d, name: os.Args[1]}, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(model{d: d, name: os.Args[1]})
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
