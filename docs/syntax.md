@@ -2,7 +2,7 @@
 
 This page lists the Mermaid syntax boxmaid understands, diagram by diagram. The Go package and the Rust crate parse the same syntax and produce the same output.
 
-boxmaid reads Mermaid source and draws only what fits in a terminal. Syntax it doesn't understand is usually skipped without an error, so a diagram that renders in Mermaid will normally still render here, just with less in it. Each section ends with the syntax that is accepted but has no effect.
+boxmaid reads Mermaid source and draws only what fits in a terminal. A statement it doesn't understand is left out, so a diagram that renders in Mermaid will normally still render here, just with less in it. What was left out is reported with its line number: on stderr, in the `-json` output, and in `Picture.Skipped` / `Picture.skipped`. With `-strict` it is an error. Each section ends with the syntax that has no effect; the statements Boxmaid recognizes there, such as `style` or `axisFormat`, are not reported.
 
 - [Common to all diagrams](#common-to-all-diagrams)
 - Graph diagrams: [flowchart](#flowchart), [state](#state-diagram), [class](#class-diagram), [ER](#entity-relationship-diagram), [C4](#c4), [requirement](#requirement-diagram), [architecture](#architecture)
@@ -21,6 +21,7 @@ boxmaid reads Mermaid source and draws only what fits in a terminal. Syntax it d
 - Front matter: a `---` block at the very start of the source. Only `title:` is read; surrounding quotes are removed. Any other key, including `config:`, is ignored.
 - If the front matter has a title, it replaces a title given inside the diagram (`title …` in a gantt, pie and so on).
 - `%%{init: …}%%` directives are removed wherever they are, including ones that span several lines. Their settings (theme, layout options, …) have no effect.
+- `accTitle`, `accDescr` and `accDescr { … }` blocks are ignored.
 - `%%` comments are removed when they take a whole line. A `%%` after other text on the same line is not treated as a comment.
 
 ### Labels

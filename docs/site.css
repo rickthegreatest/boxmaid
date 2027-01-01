@@ -37,6 +37,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 button { padding: 7px 12px; font-size: 13px; cursor: pointer; min-width: 68px; min-height: 40px; }
 .gallery { margin-top: 28px; }
 .bottom { display: grid; grid-template-columns: 1.5fr 1fr; gap: 50px; align-items: center; }
+.bottom > div { min-width: 0; }
 .bottom p:not(.eyebrow) { color: var(--muted); }
 .limits { margin-top: 24px; padding: 22px; background: var(--panel); border-radius: 12px; color: var(--muted); font-size: 15px; }
 .limits strong { color: var(--text); }

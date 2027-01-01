@@ -1,0 +1,9 @@
+{
+  "name": "boxmaid",
+  "description": "Draw Mermaid diagrams as Unicode or ASCII text in the terminal, without a browser.",
+  "homepage": "https://rickthegreatest.github.io/boxmaid/",
+  "repository": "https://github.com/rickthegreatest/boxmaid",
+  "license": "MIT",
+  "keywords": ["mermaid", "diagram", "ascii", "terminal"],
+  "author": { "name": "rickthegreatest", "url": "https://github.com/rickthegreatest" }
+}

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Report statements that could not be drawn instead of dropping them silently: with line numbers on stderr, and in the new `Picture.Skipped` (Go) and `Picture.skipped` (Rust). A diagram with nothing drawable in it now names the first line that was not understood.
+- Add `-strict`, which exits with status 4 if any statement was not understood.
+- Add `-json`, which prints one JSON object per input with the drawing, its size, skipped statements and errors.
+- Accept flags after filenames, and print requested `-help` on stdout.
+- Fix a crash in the Go implementation on a git graph with `merge` or `branch` and no name.
+- Honour `autonumber off` in sequence diagrams, and ignore the contents of `accDescr { … }` blocks.
+- Support Ratatui 0.30. The `ratatui` feature now depends on `ratatui-core`; applications on Ratatui 0.29 need to update.
+- Add an agent skill and Claude Code plugin, serve `llms.txt` from the website, and add `scripts/check.sh` to run every check at once.
 - Add a runnable Bubble Tea service-runbook demo, terminal recordings, and an embedding walkthrough with a Ratatui capture.
 - Move Go parsing, layout, canvas, and implementation tests into `internal/renderer/`, leaving the public API, styling, and contract tests at the repository root.
 - Preserve public Go named types and method sets, and build the public cell grid directly from the selected canvas after width fitting.

@@ -63,15 +63,17 @@ printf 'flowchart LR\n  A[Source] --> B[Layout] --> C[Text]\n' | boxmaid
 
 ## How do I render files, Markdown, or CI output?
 
-Put flags before filenames. Without a filename, the CLI reads piped stdin. Use `-` for stdin explicitly, or `--` before a filename beginning with `-`.
+Flags can go before or after filenames. Without a filename, the CLI reads piped stdin. Use `-` for stdin explicitly, or `--` before a filename beginning with `-`.
 
 ```sh
 boxmaid diagram.mmd                         # fit to an interactive terminal
 boxmaid -w 80 -ascii diagram.mmd             # plain ASCII, 80-column budget
 boxmaid -theme nord diagram.mmd              # default, mono, dracula, nord
 boxmaid -md README.md                        # replace fenced Mermaid with fenced text
-boxmaid -w 80 -color never diagram.mmd        # reproducible log/agent output
+boxmaid -w 80 -color never diagram.mmd        # reproducible log output
 boxmaid -w 80 -require-fit diagram.mmd        # fail instead of printing an oversized diagram
+boxmaid -strict diagram.mmd                  # fail if any statement was not understood
+boxmaid -json -strict -w 80 diagram.mmd      # one JSON object, for agents and scripts
 boxmaid -live diagram.mmd                    # print a mermaid.live fallback URL
 boxmaid -list                               # supported header spellings
 boxmaid -version
@@ -86,8 +88,15 @@ Colour defaults to interactive terminals only. Non-empty `NO_COLOR` disables aut
 | `1` | A diagram could not render, or output could not be written |
 | `2` | Invalid arguments or unreadable input |
 | `3` | A diagram exceeded the budget with `-require-fit`; that diagram is not printed |
+| `4` | A statement was not understood with `-strict`; that diagram is not printed |
 
-Drawings go to stdout; diagnostics go to stderr. With several files, processing continues after input/render errors. Already-rendered files remain on stdout if a later file fails.
+Drawings go to stdout; diagnostics go to stderr. A statement Boxmaid can't draw is reported with its line number:
+
+```text
+boxmaid: diagram.mmd:3: not understood: foo bar
+```
+
+With several files, processing continues after input/render errors and the highest exit code is returned. Already-rendered files remain on stdout if a later file fails.
 
 ## How do I use the Go library?
 
@@ -177,7 +186,7 @@ Images are generated from [these Mermaid examples](docs/examples/) by `go run ./
 
 **This is a selective Mermaid renderer, not a Mermaid validator or a pixel-equivalent replacement.** Read [the syntax reference](docs/syntax.md) before relying on a particular construct.
 
-- Unrecognized statements within a supported diagram are generally skipped. Successful rendering does not prove that all source semantics were preserved.
+- Statements Boxmaid doesn't understand are left out of the drawing and listed in `pic.Skipped` / `pic.skipped`, or on stderr in the CLI. Use `-strict` to fail instead. Styling and accessibility statements may have no effect and are not listed.
 - Some visual charts use terminal-friendly representations: pie, radar, and Sankey data become bars or lists. Architecture edge-side hints influence overall direction, not exact attachment sides.
 - Width fitting is best-effort. If nothing fits, the narrowest attempt is returned. Compare `pic.W` / `pic.w` with your budget, or use CLI `-require-fit`.
 - `Width: 0` / `width: 0` means unlimited in the library. In the CLI, zero uses detected terminal width when interactive and unlimited width when piped.
@@ -186,15 +195,15 @@ Images are generated from [these Mermaid examples](docs/examples/) by `go run ./
 
 ## How should an agent use this repository?
 
-Start with [AGENTS.md](AGENTS.md) for repository instructions or [the agent integration guide](docs/agents.md) for commands, API contracts, failure handling, and fallback recipes. [llms.txt](llms.txt) is a short documentation index.
-
-For deterministic CLI output, use an explicit width and colour policy:
+To draw diagrams, use the JSON output. It contains the drawing, or the lines to fix:
 
 ```sh
-boxmaid -w 80 -color never -require-fit diagram.mmd
+boxmaid -json -strict -w 80 diagram.mmd
 ```
 
-Check the exit code and stderr. Never treat a rendered diagram or `Supported`/`supported` as proof of complete Mermaid compatibility. Preserve the original source when you also need a browser fallback.
+The [agent guide](docs/agents.md) describes every field, exit code and library call. In Claude Code, install the [skill](skills/boxmaid/SKILL.md) with `/plugin marketplace add rickthegreatest/boxmaid` and `/plugin install boxmaid@boxmaid`.
+
+To change Boxmaid itself, start with [AGENTS.md](AGENTS.md). [llms.txt](docs/llms.txt) is an index of the documentation, also served at [rickthegreatest.github.io/boxmaid/llms.txt](https://rickthegreatest.github.io/boxmaid/llms.txt).
 
 ## How is the project tested and maintained?
 
@@ -203,9 +212,7 @@ The root Go package contains the public API and styling. Parsing, layout, drawin
 The graph-based renderers share a graph model, layered layout, and drawing canvas. Both languages use shared fixtures; CI also compares their CLI output at several widths. See [architecture](docs/architecture.md) for the module map and [CONTRIBUTING.md](CONTRIBUTING.md) for the full check sequence.
 
 ```sh
-go test ./... ./tui/...
-cargo test --manifest-path rust/Cargo.toml --all-features
-go run ./internal/artwork -check
+scripts/check.sh
 ```
 
 Release procedure and package ordering are documented in [docs/releasing.md](docs/releasing.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).

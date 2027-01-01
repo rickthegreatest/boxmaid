@@ -20,34 +20,22 @@ See [the architecture map](docs/architecture.md) for the full package boundaries
 ## Which checks should I run?
 
 ```sh
-gofmt -w .
-go vet ./... ./tui/...
-go test -race ./... ./tui/...
-cargo fmt --manifest-path rust/Cargo.toml --check
-cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --all-features -- -D warnings
-cargo test --manifest-path rust/Cargo.toml --locked --all-features
-go run ./internal/artwork -check
+scripts/check.sh
 ```
 
-For CLI parity (example paths for macOS/Linux):
+It runs formatting, lint, tests, artwork and Go/Rust parity in parallel, and shows the output of any check that fails. The script lists the individual commands if you want to run one by itself, or if you don't have Bash.
 
-```sh
-go build -o /tmp/boxmaid-go ./cmd/boxmaid
-cargo build --locked --manifest-path rust/Cargo.toml
-python3 scripts/check-parity.py --go /tmp/boxmaid-go --rust rust/target/debug/boxmaid
-```
-
-The script compares fixture rendering at unlimited, 30, 60, and 120 columns in Unicode/ASCII, plus colour themes, status codes, Markdown boundaries, and decoded browser links. On Windows, choose a temporary `.exe` path and pass `rust/target/debug/boxmaid.exe`.
+The parity check compares both CLIs on every fixture at unlimited, 30, 60, and 120 columns in Unicode/ASCII, plus JSON, colour themes, status codes, Markdown boundaries, and decoded browser links.
 
 CI also checks the minimum language versions and runs Go/Rust tests on Linux, macOS, and Windows. A local run only establishes compatibility with the local platform/toolchains.
 
 ## How do I change a drawing?
 
-1. Add a minimal `.mmd` case under `testdata/cases/` and an assertion for the behavior when the fixture alone would not expose the bug.
+1. Add a minimal `.mmd` case under `testdata/cases/` (or `testdata/skipped/` for syntax that can't be drawn) and an assertion for the behavior when the fixture alone would not expose the bug.
 2. Implement the fix in Go and Rust in the same change.
 3. Run `go test -run Golden -update` to regenerate shared fixtures.
 4. Inspect **every changed drawing** in `testdata/golden/`; do not accept snapshots blindly.
-5. Run both test suites and CLI parity. If artwork changed, regenerate it and inspect it too.
+5. Run `scripts/check.sh`. If artwork changed, regenerate it and inspect it too.
 
 Goldens include Unicode at width 100 and ASCII at width 80. Both language suites discover new cases automatically. Drawing changes can legitimately alter many snapshots; explain the actual layout improvement.
 

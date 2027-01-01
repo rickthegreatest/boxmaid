@@ -18,11 +18,11 @@ Enable the `ratatui` feature and render `&Picture` as a widget, or use `Diagram:
 
 ## Can I use a CLI or transform Markdown?
 
-Install the Rust CLI with `cargo install boxmaid --locked`. Use `boxmaid -w 80 -color never -require-fit diagram.mmd` for predictable output. `replace_mermaid` transforms fenced Mermaid blocks into text; `live_url` constructs a browser fallback URL without making a network request.
+Install the Rust CLI with `cargo install boxmaid --locked`. Use `boxmaid -json -strict -w 80 diagram.mmd` in scripts and agents. `replace_mermaid` transforms fenced Mermaid blocks into text; `live_url` constructs a browser fallback URL without making a network request.
 
 ## What are the compatibility limits?
 
-Boxmaid supports 22 diagram families with selective syntax coverage. Unknown statements within supported diagrams are generally skipped. Some charts become terminal-friendly bars/lists. Fitting is best-effort: compare `pic.w` with the requested width, or use CLI `-require-fit`.
+Boxmaid supports 22 diagram families with selective syntax coverage. Statements it doesn't understand are left out and listed in `pic.skipped`; CLI `-strict` fails instead. Some charts become terminal-friendly bars/lists. Fitting is best-effort: compare `pic.w` with the requested width, or use CLI `-require-fit`.
 
 The crate requires Rust 1.88+ and depends on `regex`; Ratatui is optional. The [Go implementation](https://github.com/rickthegreatest/boxmaid) is checked against the same shared text fixtures.
 

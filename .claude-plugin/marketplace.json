@@ -1,0 +1,12 @@
+{
+  "name": "boxmaid",
+  "description": "The Boxmaid skill: Mermaid diagrams as terminal text.",
+  "owner": { "name": "rickthegreatest", "url": "https://github.com/rickthegreatest" },
+  "plugins": [
+    {
+      "name": "boxmaid",
+      "source": "./",
+      "description": "Draw Mermaid diagrams as Unicode or ASCII text in the terminal, without a browser."
+    }
+  ]
+}
