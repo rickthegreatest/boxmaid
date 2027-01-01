@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use crate::canvas::{Canvas, LineStyle};
 use crate::graph::Shape;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, max_width, width};
 use crate::{Drawn, Error, Options, Role};
 
@@ -67,6 +68,9 @@ struct Link {
     to: String,
     label: String,
     style: LineStyle,
+    /// Index and text of its source line.
+    line: usize,
+    text: String,
 }
 
 struct Board {
@@ -138,13 +142,13 @@ impl Board {
     }
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let mut b = Board { items: vec![], grids: vec![Grid::default()], cell_w: 0, gap_y: 3 };
     let mut stack = vec![0usize];
     let mut links: Vec<Link> = vec![];
     let mut all: HashMap<String, usize> = HashMap::new();
     let atoi = |s: &str| s.parse::<i64>().ok();
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with("style ") || line.starts_with("classDef ") || line.starts_with("class ") {
             continue;
@@ -153,12 +157,16 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
         if let Some(n) = line.strip_prefix("columns ") {
             if let Some(n) = atoi(n.trim()) {
                 b.grids[cur].columns = n;
+            } else if line != "columns auto" {
+                sk.add(i, line);
             }
             continue;
         }
         if line == "end" {
             if stack.len() > 1 {
                 stack.pop();
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
@@ -168,7 +176,7 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
                 "-.->" => LineStyle::Dotted,
                 _ => LineStyle::Solid,
             };
-            links.push(Link { from: m[1].to_string(), to: m[4].to_string(), label: group(&m, 2).to_string(), style });
+            links.push(Link { from: m[1].to_string(), to: m[4].to_string(), label: group(&m, 2).to_string(), style, line: i, text: line.to_string() });
             continue;
         }
         if let Some(spec) = line.strip_prefix("block") {
@@ -209,7 +217,10 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
                 b.grids[cur].items.push(b.items.len() - 1);
                 continue;
             }
-            let Some(m) = BLOCK_TOK.captures(tok) else { continue };
+            let Some(m) = BLOCK_TOK.captures(tok) else {
+                sk.add(i, tok);
+                continue;
+            };
             let mut it = Item { id: m[1].to_string(), text: vec![m[1].to_string()], span: 1, ..Default::default() };
             if !group(&m, 3).is_empty() {
                 it.text = label(group(&m, 3));
@@ -264,7 +275,10 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
     // below the source, along its own track, and into the target.
     let mut track_of: HashMap<i64, i64> = HashMap::new();
     for l in &links {
-        let Some((a, t)) = both(l) else { continue };
+        let Some((a, t)) = both(l) else {
+            sk.add(l.line, &l.text);
+            continue;
+        };
         let (a, t) = (&b.items[a], &b.items[t]);
         if a.y == t.y && a.h == t.h {
             // same row: side to side

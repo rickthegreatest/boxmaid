@@ -33,7 +33,7 @@ func TestFlowchartSyntax(t *testing.T) {
   click A callback
   classDef hot fill:#ff5500,stroke:#333
   class B hot
-  style K stroke:#00aa00`)
+  style K stroke:#00aa00`, &skips{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestSubgraphs(t *testing.T) {
     B1
   end
   A2 --> two
-  X`)
+  X`, &skips{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestLinearFlowchartStaysCompact(t *testing.T) {
 }
 
 func TestArchitectureMembershipAfterRedeclaration(t *testing.T) {
-	g, _, err := parseArchitecture("", "group a[Old]\ngroup b[Backend]\ngroup a[Frontend] in b\nservice api(database)[Old API] in b\nservice api(server)[API] in a")
+	g, _, err := parseArchitecture("", "group a[Old]\ngroup b[Backend]\ngroup a[Frontend] in b\nservice api(database)[Old API] in b\nservice api(server)[API] in a", &skips{})
 	if err != nil {
 		t.Fatal(err)
 	}

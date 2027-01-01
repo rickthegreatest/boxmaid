@@ -14,6 +14,7 @@
 
 use crate::canvas::{Canvas, LineStyle, BIT_DOWN};
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, max_width, wrap};
 use crate::{Drawn, Error, Options, Role};
 
@@ -40,7 +41,7 @@ struct Line {
     depth: i64,
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, _sk: &mut Skips) -> Drawn {
     let mut nodes: Vec<MindNode> = vec![];
     let mut stack: Vec<usize> = vec![];
     for raw in rest.split('\n') {

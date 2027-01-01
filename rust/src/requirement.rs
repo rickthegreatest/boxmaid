@@ -4,6 +4,7 @@
 use crate::graph::{dir_of, Cluster, Edge, Graph, Head, Shape, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
+use crate::skips::{Reference, Skips};
 use crate::text::or_str;
 use crate::{Drawn, Error, Options};
 
@@ -40,21 +41,21 @@ fn req_field_name(f: &str) -> &'static str {
     }
 }
 
-pub(crate) fn render_requirement(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let g = parse_requirement(rest)?;
+pub(crate) fn render_requirement(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let g = parse_requirement(rest, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
-pub(crate) fn render_architecture(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let g = parse_architecture(rest)?;
+pub(crate) fn render_architecture(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let g = parse_architecture(rest, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
-fn parse_requirement(rest: &str) -> Result<Graph, Error> {
+fn parse_requirement(rest: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g = Graph::new("TB");
     let mut open: Option<String> = None;
     let mut fields: Vec<String> = vec![];
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -72,6 +73,8 @@ fn parse_requirement(rest: &str) -> Result<Graph, Error> {
                     v = upper_first(&v);
                 }
                 fields.push(format!("{name}: {v}"));
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
@@ -92,6 +95,10 @@ fn parse_requirement(rest: &str) -> Result<Graph, Error> {
         } else if let Some(m) = REQ_REL_BWD.captures(line) {
             (m[3].to_string(), m[2].to_string(), m[1].to_string())
         } else {
+            // "class a b" is styling, like classDef.
+            if !line.starts_with("class ") {
+                sk.add(i, line);
+            }
             continue;
         };
         g.node(&from, ROOT);
@@ -119,14 +126,15 @@ lazy_re!(ARCH_SERVICE, r"^service\s+([\w-]+)(?:\(([^)]*)\))?(?:\[([^\]]*)\])?(?:
 lazy_re!(ARCH_JUNCTION, r"^junction\s+([\w-]+)(?:\s+in\s+([\w-]+))?$");
 lazy_re!(ARCH_EDGE, r"^([\w-]+)(?:\{group\})?\s*:\s*([LRTB])\s*(<?)--(>?)\s*([LRTB])\s*:\s*([\w-]+)(?:\{group\})?$");
 
-fn parse_architecture(rest: &str) -> Result<Graph, Error> {
+fn parse_architecture(rest: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g = Graph::new("TB");
     let (mut horizontal, mut vertical) = (0, 0);
     // (id, parent) pairs, resolved once every group is known.
     let mut groups: Vec<String> = vec![];
     let mut parents = std::collections::HashMap::new();
     let mut members: Vec<(String, String)> = vec![];
-    for raw in rest.split('\n') {
+    let mut refs: Vec<Reference> = vec![];
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -184,7 +192,10 @@ fn parse_architecture(rest: &str) -> Result<Graph, Error> {
             } else {
                 vertical += 1;
             }
+            refs.push(Reference { i, text: line.to_string(), from: e.from.clone(), to: e.to.clone() });
             g.edges.push(e);
+        } else {
+            sk.add(i, line);
         }
     }
     // Nest groups and place services now that every group is known.
@@ -206,6 +217,7 @@ fn parse_architecture(rest: &str) -> Result<Graph, Error> {
         g.dir = "LR".to_string();
     }
     g.finish();
+    sk.dangling(&g, &refs);
     if g.nodes.is_empty() {
         return Err(Error::Empty);
     }

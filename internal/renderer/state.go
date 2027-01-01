@@ -18,7 +18,7 @@ var (
 	stNote       = regexp.MustCompile(`(?i)^note\s+(left|right)\s+of\s+(\S+?)\s*(?::\s*(.*))?$`)
 )
 
-func parseState(src string) (*graph, error) {
+func parseState(src string, sk *skips) (*graph, error) {
 	g := newGraph("TB")
 	stack := []*cluster{g.root}
 	notes := 0
@@ -46,7 +46,7 @@ func parseState(src string) (*graph, error) {
 		n.shape, n.defined, n.label = sh, true, []string{""}
 		return key
 	}
-	for _, raw := range strings.Split(src, "\n") {
+	for i, raw := range strings.Split(src, "\n") {
 		line := strings.TrimSpace(raw)
 		cur := stack[len(stack)-1]
 		if noteOpen != nil {
@@ -64,6 +64,8 @@ func parseState(src string) (*graph, error) {
 		case line == "}":
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		case strings.HasPrefix(line, "direction "):
@@ -92,6 +94,8 @@ func parseState(src string) (*graph, error) {
 				n.shape, n.label = shapeRhombus, []string{""}
 			case "fork", "join":
 				n.shape, n.label = shapeBar, []string{""}
+			default:
+				sk.add(i, line)
 			}
 			continue
 		}
@@ -139,7 +143,9 @@ func parseState(src string) (*graph, error) {
 		}
 		if !strings.ContainsAny(line, " \t") {
 			state(line, cur)
+			continue
 		}
+		sk.add(i, line)
 	}
 	// A composite state named by a transition is the frame, not a node.
 	g.finish()

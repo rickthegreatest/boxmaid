@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use crate::canvas::{Canvas, LineStyle};
 use crate::dates::{add_months, format_axis_date, parse_moment_date, weekday, MS_DAY, MS_HOUR, MS_MINUTE, MS_SECOND};
 use crate::re::lazy_re;
+use crate::skips::Skips;
 use crate::text::width;
 use crate::width::truncate;
 use crate::{Drawn, Error, Options, Role};
@@ -28,6 +29,9 @@ struct Task {
     start_spec: String,
     end_spec: String,
     resolved: bool,
+    /// Index and text of its source line.
+    line: usize,
+    text: String,
 }
 
 lazy_re!(GANTT_TASK, r"^(.+?)\s*:\s*(.*)$");
@@ -73,12 +77,12 @@ fn add_duration(mut t: i64, spec: &str, skip_weekends: bool) -> Option<i64> {
     Some(t + (v * unit as f64) as i64)
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let mut layout = "YYYY-MM-DD".to_string();
     let (mut title, mut section) = (String::new(), String::new());
     let mut skip_weekends = false;
     let mut tasks: Vec<Task> = vec![];
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         let (word, arg) = line.split_once(' ').unwrap_or((line, ""));
         let arg = arg.trim();
@@ -104,8 +108,11 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
             | "accDescr" | "accDescr:" | "click" | "displayMode" => continue,
             _ => {}
         }
-        let Some(m) = GANTT_TASK.captures(line) else { continue };
-        let mut t = Task { name: m[1].to_string(), section: section.clone(), ..Default::default() };
+        let Some(m) = GANTT_TASK.captures(line) else {
+            sk.add(i, line);
+            continue;
+        };
+        let mut t = Task { name: m[1].to_string(), section: section.clone(), line: i, text: line.to_string(), ..Default::default() };
         let mut meta: Vec<String> = vec![];
         for p in m[2].split(',') {
             match p.trim() {
@@ -145,7 +152,11 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
     }
     let (mut lo, mut hi) = (0i64, 0i64);
     let mut found = false;
-    for t in tasks.iter().filter(|t| t.resolved) {
+    for t in &tasks {
+        if !t.resolved {
+            sk.add(t.line, &t.text); // drawn as "?"
+            continue;
+        }
         if !found || t.start < lo {
             lo = t.start;
         }

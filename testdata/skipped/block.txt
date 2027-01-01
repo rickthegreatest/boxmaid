@@ -1,0 +1,4 @@
+4	arrow<["text"]>(right)
+6	a --> missing
+7	columns many
+8	end

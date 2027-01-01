@@ -21,6 +21,8 @@ type ganttTask struct {
 	startSpec    string
 	endSpec      string
 	resolved     bool
+	line         int // index of its source line
+	text         string
 }
 
 var (
@@ -83,12 +85,12 @@ func addDuration(t int64, spec string, skipWeekends bool) (int64, bool) {
 	return t + int64(v*float64(unit)), true
 }
 
-func renderGantt(_, rest string, opt Options) (*Picture, string, error) {
+func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	layout := "YYYY-MM-DD"
 	title, section := "", ""
 	skipWeekends := false
 	var tasks []*ganttTask
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		word, arg, _ := strings.Cut(line, " ")
 		arg = strings.TrimSpace(arg)
@@ -113,9 +115,10 @@ func renderGantt(_, rest string, opt Options) (*Picture, string, error) {
 		}
 		m := ganttTask1.FindStringSubmatch(line)
 		if m == nil {
+			sk.add(i, line)
 			continue
 		}
-		t := &ganttTask{name: m[1], section: section}
+		t := &ganttTask{name: m[1], section: section, line: i, text: line}
 		var meta []string
 		for _, p := range strings.Split(m[2], ",") {
 			p = strings.TrimSpace(p)
@@ -169,6 +172,7 @@ func renderGantt(_, rest string, opt Options) (*Picture, string, error) {
 	found := false
 	for _, t := range tasks {
 		if !t.resolved {
+			sk.add(t.line, t.text) // drawn as "?"
 			continue
 		}
 		if !found || t.start < lo {

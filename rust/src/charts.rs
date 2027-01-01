@@ -6,6 +6,7 @@ use crate::canvas::{Canvas, LineStyle};
 use crate::entities::format_number;
 use crate::gitgraph::GIT_COLORS;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{max_width, split_top_level, width};
 use crate::width::truncate;
 use crate::{Drawn, Error, Options, Picture, Role};
@@ -35,7 +36,7 @@ fn clamp01(v: f64) -> f64 {
 
 /// Draws a quadrant chart: a box split in four with each quadrant's
 /// label, the points where they fall, and the axes' ends.
-pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     struct Point {
         name: String,
         x: f64,
@@ -45,7 +46,7 @@ pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options) -> Drawn {
     let (mut x_axis, mut y_axis) = ([String::new(), String::new()], [String::new(), String::new()]);
     let mut quads: HashMap<i64, String> = HashMap::new();
     let mut points: Vec<Point> = vec![];
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         let (word, arg) = line.split_once(' ').unwrap_or((line, ""));
         let arg = arg.trim();
@@ -61,11 +62,17 @@ pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options) -> Drawn {
                 y_axis = ends;
             }
         } else if let Some(n) = word.strip_prefix("quadrant-") {
-            quads.insert(n.parse().unwrap_or(0), arg.to_string());
+            let n = n.parse().unwrap_or(0);
+            quads.insert(n, arg.to_string());
+            if !(1..=4).contains(&n) {
+                sk.add(i, line);
+            }
         } else if let Some(m) = QUAD_POINT.captures(line) {
             let x = parse_f64(&m[2]).unwrap_or(0.0);
             let y = parse_f64(&m[3]).unwrap_or(0.0);
             points.push(Point { name: m[1].trim_matches('"').to_string(), x: clamp01(x), y: clamp01(y) });
+        } else {
+            sk.add(i, line);
         }
     }
     if points.is_empty() && quads.is_empty() {
@@ -127,14 +134,14 @@ struct Series {
 
 /// Draws bar and line series over categories or a numeric x axis;
 /// "xychart-beta horizontal" lays the bars sideways.
-pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let horizontal = body.trim().split('\n').next().unwrap_or("").contains("horizontal");
     let (mut title, mut x_title, mut y_title) = (String::new(), String::new(), String::new());
     let mut cats: Vec<String> = vec![];
     let (mut y_min, mut y_max) = (0f64, 0f64);
     let mut y_range = false;
     let mut all: Vec<Series> = vec![];
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         let (word, arg) = line.split_once(' ').unwrap_or((line, ""));
         let arg = arg.trim();
@@ -148,6 +155,8 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
                     }
                 } else if let Some(m) = AXIS_RANGE.captures(arg) {
                     x_title = format!("{}{}", group(&m, 1), group(&m, 2)).trim().to_string();
+                } else {
+                    sk.add(i, line);
                 }
             }
             "y-axis" => {
@@ -161,14 +170,22 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
                 }
             }
             _ => {
+                let mut bad = false;
                 if let Some(m) = SERIES_RE.captures(line) {
                     let mut s = Series { bar: &m[1] == "bar", vals: vec![] };
                     for v in m[2].split(',') {
                         if let Ok(f) = parse_f64(v.trim()) {
                             s.vals.push(f);
+                        } else {
+                            bad = true;
                         }
                     }
                     all.push(s);
+                } else {
+                    bad = true;
+                }
+                if bad {
+                    sk.add(i, line);
                 }
             }
         }

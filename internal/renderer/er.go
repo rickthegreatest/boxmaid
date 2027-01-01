@@ -31,7 +31,7 @@ func erCardinality(tok string) string {
 	return ""
 }
 
-func parseER(_, rest string) (*graph, string, error) {
+func parseER(_, rest string, sk *skips) (*graph, string, error) {
 	g := newGraph("TB")
 	attrs := map[string][][4]string{}
 	entity := func(id string) *node {
@@ -41,7 +41,7 @@ func parseER(_, rest string) (*graph, string, error) {
 		return n
 	}
 	open := ""
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
@@ -53,6 +53,8 @@ func parseER(_, rest string) (*graph, string, error) {
 			}
 			if m := erAttr.FindStringSubmatch(line); m != nil {
 				attrs[open] = append(attrs[open], [4]string{m[1], m[2], strings.ReplaceAll(m[3], " ", ""), m[4]})
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		}
@@ -78,6 +80,10 @@ func parseER(_, rest string) (*graph, string, error) {
 			if m[5] == "{" {
 				open = n.id
 			}
+			continue
+		}
+		if !strings.HasPrefix(line, "class ") { // styling, like classDef
+			sk.add(i, line)
 		}
 	}
 	for id, rows := range attrs {

@@ -38,12 +38,12 @@ func dirOf(s string) string {
 }
 
 // parseFlowchart reads a flowchart (or graph) definition.
-func parseFlowchart(src string) (*graph, error) {
+func parseFlowchart(src string, sk *skips) (*graph, error) {
 	var g *graph
 	var stack []*cluster
 	classColor := map[string]string{}
 	styled := map[string]string{} // node id → colour from a style statement
-	for _, raw := range strings.Split(src, "\n") {
+	for i, raw := range strings.Split(src, "\n") {
 		for _, st := range splitStatements(raw) {
 			st = strings.TrimSpace(st)
 			if st == "" {
@@ -72,6 +72,8 @@ func parseFlowchart(src string) (*graph, error) {
 			case "end":
 				if len(stack) > 1 {
 					stack = stack[:len(stack)-1]
+				} else {
+					sk.add(i, st)
 				}
 				continue
 			case "direction":
@@ -101,6 +103,8 @@ func parseFlowchart(src string) (*graph, error) {
 							n.classes = append(n.classes, f[1])
 						}
 					}
+				} else {
+					sk.add(i, st)
 				}
 				continue
 			case "style":
@@ -115,7 +119,9 @@ func parseFlowchart(src string) (*graph, error) {
 			if edgeMeta(g, st) {
 				continue
 			}
-			parseChain(g, cur, st)
+			if !parseChain(g, cur, st) {
+				sk.add(i, st)
+			}
 		}
 	}
 	if g == nil {
@@ -228,25 +234,26 @@ func greyish(c string) bool {
 	return max(r, g, b)-min(r, g, b) < 24
 }
 
-// parseChain reads "A[x] --> B & C -.-> D".
-func parseChain(g *graph, c *cluster, s string) {
+// parseChain reads "A[x] --> B & C -.-> D", and says whether it could read
+// all of it.
+func parseChain(g *graph, c *cluster, s string) bool {
 	p := &chainParser{g: g, c: c, s: s}
 	left := p.nodeGroup()
 	if len(left) == 0 {
-		return
+		return false
 	}
 	for {
 		p.space()
 		if p.done() {
-			return
+			return true
 		}
 		e, ok := p.edgeOp()
 		if !ok {
-			return
+			return false
 		}
 		right := p.nodeGroup()
 		if len(right) == 0 {
-			return
+			return false
 		}
 		for _, l := range left {
 			for _, r := range right {

@@ -1,0 +1,18 @@
+---
+title: Line numbers
+config:
+  theme: dark
+---
+%%{init: {
+  "theme": "dark"
+}}%%
+%% a comment
+flowchart LR
+  accTitle: Not worth reporting
+  accDescr {
+    Neither is this
+  }
+  %%{wrap}%% A --> B
+  first bad line
+  %% another comment
+  B --> C; second bad; C --> D

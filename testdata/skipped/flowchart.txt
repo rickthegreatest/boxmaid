@@ -1,0 +1,5 @@
+3	A -->
+4	--> B
+5	foo bar
+6	C[unclosed
+11	end

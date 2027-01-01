@@ -18,7 +18,7 @@ var (
 
 // renderQuadrant draws a quadrant chart: a box split in four with each
 // quadrant's label, the points where they fall, and the axes' ends.
-func renderQuadrant(_, rest string, opt Options) (*Picture, string, error) {
+func renderQuadrant(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	type point struct {
 		name string
 		x, y float64
@@ -27,7 +27,7 @@ func renderQuadrant(_, rest string, opt Options) (*Picture, string, error) {
 	var xAxis, yAxis [2]string
 	quads := map[int]string{}
 	var points []point
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		word, arg, _ := strings.Cut(line, " ")
 		arg = strings.TrimSpace(arg)
@@ -46,11 +46,16 @@ func renderQuadrant(_, rest string, opt Options) (*Picture, string, error) {
 		case strings.HasPrefix(word, "quadrant-"):
 			n, _ := strconv.Atoi(strings.TrimPrefix(word, "quadrant-"))
 			quads[n] = arg
+			if n < 1 || n > 4 {
+				sk.add(i, line)
+			}
 		default:
 			if m := quadPoint.FindStringSubmatch(line); m != nil {
 				x, _ := strconv.ParseFloat(m[2], 64)
 				y, _ := strconv.ParseFloat(m[3], 64)
 				points = append(points, point{strings.Trim(m[1], `"`), math.Max(0, math.Min(1, x)), math.Max(0, math.Min(1, y))})
+			} else {
+				sk.add(i, line)
 			}
 		}
 	}
@@ -118,14 +123,14 @@ type xySeries struct {
 
 // renderXYChart draws bar and line series over categories or a numeric x
 // axis; "xychart-beta horizontal" lays the bars sideways.
-func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
+func renderXYChart(body, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	horizontal := strings.Contains(strings.SplitN(strings.TrimSpace(body), "\n", 2)[0], "horizontal")
 	var title, xTitle, yTitle string
 	var cats []string
 	var yMin, yMax float64
 	yRange := false
 	var all []xySeries
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		word, arg, _ := strings.Cut(line, " ")
 		arg = strings.TrimSpace(arg)
@@ -140,6 +145,8 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 				}
 			} else if m := axisRange.FindStringSubmatch(arg); m != nil {
 				xTitle = strings.TrimSpace(m[1] + m[2])
+			} else {
+				sk.add(i, line)
 			}
 		case "y-axis":
 			if m := axisRange.FindStringSubmatch(arg); m != nil {
@@ -159,7 +166,12 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 						s.vals = append(s.vals, f)
 					}
 				}
+				if len(s.vals) < strings.Count(m[2], ",")+1 {
+					sk.add(i, line)
+				}
 				all = append(all, s)
+			} else {
+				sk.add(i, line)
 			}
 		}
 	}

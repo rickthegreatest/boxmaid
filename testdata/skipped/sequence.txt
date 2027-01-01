@@ -1,0 +1,4 @@
+3	A says hi
+4	else nothing open
+5	end
+7	create somebody

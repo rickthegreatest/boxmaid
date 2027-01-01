@@ -27,7 +27,7 @@ type classInfo struct {
 	annotations    []string
 }
 
-func parseClass(_, rest string) (*graph, string, error) {
+func parseClass(_, rest string, sk *skips) (*graph, string, error) {
 	g := newGraph("TB")
 	stack := []*cluster{g.root}
 	info := map[string]*classInfo{}
@@ -47,7 +47,7 @@ func parseClass(_, rest string) (*graph, string, error) {
 		return n, info[id]
 	}
 	var open *classInfo // inside "class X {"
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
@@ -76,6 +76,8 @@ func parseClass(_, rest string) (*graph, string, error) {
 		case line == "}":
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		case strings.HasPrefix(line, "classDef ") || strings.HasPrefix(line, "cssClass ") || strings.HasPrefix(line, "style ") ||
@@ -133,7 +135,9 @@ func parseClass(_, rest string) (*graph, string, error) {
 		}
 		if !strings.ContainsAny(line, " \t") {
 			class(line, cur)
+			continue
 		}
+		sk.add(i, line)
 	}
 	for id, ci := range info {
 		n := g.nodes[id]

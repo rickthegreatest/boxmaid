@@ -27,11 +27,11 @@ var reqFieldNames = map[string]string{
 	"id": "Id", "text": "Text", "risk": "Risk", "verifymethod": "Verification", "type": "Type", "docref": "Doc ref",
 }
 
-func parseRequirement(_, rest string) (*graph, string, error) {
+func parseRequirement(_, rest string, sk *skips) (*graph, string, error) {
 	g := newGraph("TB")
 	var open *node
 	var fields []string
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
@@ -54,6 +54,8 @@ func parseRequirement(_, rest string) (*graph, string, error) {
 					}
 				}
 				fields = append(fields, name+": "+v)
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		}
@@ -75,6 +77,9 @@ func parseRequirement(_, rest string) (*graph, string, error) {
 		} else if m := reqRelBwd.FindStringSubmatch(line); m != nil {
 			to, kind, from = m[1], m[2], m[3]
 		} else {
+			if !strings.HasPrefix(line, "class ") { // styling, like classDef
+				sk.add(i, line)
+			}
 			continue
 		}
 		g.node(from, g.root)
@@ -95,14 +100,15 @@ var (
 	archEdge     = regexp.MustCompile(`^([\w-]+)(?:\{group\})?\s*:\s*([LRTB])\s*(<?)--(>?)\s*([LRTB])\s*:\s*([\w-]+)(?:\{group\})?$`)
 )
 
-func parseArchitecture(_, rest string) (*graph, string, error) {
+func parseArchitecture(_, rest string, sk *skips) (*graph, string, error) {
 	g := newGraph("TB")
 	horizontal, vertical := 0, 0
 	type pending struct{ id, parent string }
 	var groups []string
 	parents := map[string]string{}
 	var members []pending
-	for _, raw := range strings.Split(rest, "\n") {
+	var refs []reference
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		switch {
 		case line == "":
@@ -153,6 +159,9 @@ func parseArchitecture(_, rest string) (*graph, string, error) {
 				vertical++
 			}
 			g.edges = append(g.edges, e)
+			refs = append(refs, reference{i, line, e.from, e.to})
+		default:
+			sk.add(i, line)
 		}
 	}
 	// Nest groups and place services now that every group is known.
@@ -176,6 +185,7 @@ func parseArchitecture(_, rest string) (*graph, string, error) {
 		g.dir = "LR"
 	}
 	g.finish()
+	sk.dangling(g, refs)
 	if len(g.nodes) == 0 {
 		return nil, "", ErrEmpty
 	}

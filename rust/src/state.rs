@@ -5,6 +5,7 @@
 use crate::graph::{dir_of, Edge, Graph, Head, LineStyle, Node, Shape, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::label;
 use crate::{Drawn, Error, Options};
 
@@ -15,8 +16,8 @@ lazy_re!(ST_COMPOSITE, r"^state\s+(\S+?)\s*\{\s*$");
 lazy_re!(ST_DESC, r"^([\w.-]+)\s*:\s*(.+)$");
 lazy_re!(ST_NOTE, r"(?i)^note\s+(left|right)\s+of\s+(\S+?)\s*(?::\s*(.*))?$");
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let g = parse_state(rest)?;
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let g = parse_state(rest, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
@@ -44,12 +45,12 @@ fn endpoint(g: &mut Graph, id: &str, c: usize, source: bool) -> String {
     key
 }
 
-pub(crate) fn parse_state(src: &str) -> Result<Graph, Error> {
+pub(crate) fn parse_state(src: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g = Graph::new("TB");
     let mut stack = vec![ROOT];
     let mut notes = 0u32;
     let mut note_open: Option<String> = None;
-    for raw in src.split('\n') {
+    for (i, raw) in src.split('\n').enumerate() {
         let line = raw.trim();
         let cur = *stack.last().unwrap();
         if let Some(id) = &note_open {
@@ -74,6 +75,8 @@ pub(crate) fn parse_state(src: &str) -> Result<Graph, Error> {
         if line == "}" {
             if stack.len() > 1 {
                 stack.pop();
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
@@ -109,7 +112,7 @@ pub(crate) fn parse_state(src: &str) -> Result<Graph, Error> {
                     n.shape = Shape::Bar;
                     n.label = vec![String::new()];
                 }
-                _ => {}
+                _ => sk.add(i, line),
             }
             continue;
         }
@@ -161,7 +164,9 @@ pub(crate) fn parse_state(src: &str) -> Result<Graph, Error> {
         }
         if !line.contains([' ', '\t']) {
             state(&mut g, line, cur);
+            continue;
         }
+        sk.add(i, line);
     }
     // A composite state named by a transition is the frame, not a node.
     g.finish();

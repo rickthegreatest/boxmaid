@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::graph::{dir_of, Edge, Graph, Head, LineStyle, Shape, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, split_top_level};
 use crate::{Drawn, Error, Options};
 
@@ -19,18 +20,19 @@ lazy_re!(EDGE_ID, r"^[A-Za-z0-9_]+@");
 lazy_re!(META_STMT, r"^([A-Za-z0-9_]+)@\{(.*)\}$");
 lazy_re!(STYLE_KV, r"(stroke|fill|color)\s*:\s*(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)");
 
-pub(crate) fn render(body: &str, _rest: &str, opt: &Options) -> Drawn {
-    let g = parse_flowchart(body)?;
+pub(crate) fn render(body: &str, _rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    sk.offset = 0; // it reads the header line too
+    let g = parse_flowchart(body, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
 /// Reads a flowchart (or graph) definition.
-pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
+pub(crate) fn parse_flowchart(src: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g: Option<Graph> = None;
     let mut stack: Vec<usize> = vec![];
     let mut class_color: HashMap<String, String> = HashMap::new();
     let mut styled: HashMap<String, String> = HashMap::new();
-    for raw in src.split('\n') {
+    for (i, raw) in src.split('\n').enumerate() {
         for st in split_statements(raw) {
             let mut st = st.trim().to_string();
             if st.is_empty() {
@@ -62,6 +64,8 @@ pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
                 "end" => {
                     if stack.len() > 1 {
                         stack.pop();
+                    } else {
+                        sk.add(i, &st);
                     }
                     continue;
                 }
@@ -90,6 +94,8 @@ pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
                             // Classes may be assigned before the node appears.
                             gr.node(id.trim(), cur).classes.push(f[1].to_string());
                         }
+                    } else {
+                        sk.add(i, &st);
                     }
                     continue;
                 }
@@ -107,7 +113,9 @@ pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
             if edge_meta(gr, &st) {
                 continue;
             }
-            parse_chain(gr, cur, &st);
+            if !parse_chain(gr, cur, &st) {
+                sk.add(i, &st);
+            }
         }
     }
     let Some(mut g) = g else { return Err(Error::Empty) };
@@ -243,22 +251,22 @@ fn edge_meta(g: &Graph, st: &str) -> bool {
     keys > 0
 }
 
-/// Reads "A[x] --> B & C -.-> D".
-fn parse_chain(g: &mut Graph, c: usize, s: &str) {
+/// Reads "A[x] --> B & C -.-> D", and says whether it could read all of it.
+fn parse_chain(g: &mut Graph, c: usize, s: &str) -> bool {
     let mut p = ChainParser { g, c, s, i: 0 };
     let mut left = p.node_group();
     if left.is_empty() {
-        return;
+        return false;
     }
     loop {
         p.space();
         if p.done() {
-            return;
+            return true;
         }
-        let Some(e) = p.edge_op() else { return };
+        let Some(e) = p.edge_op() else { return false };
         let right = p.node_group();
         if right.is_empty() {
-            return;
+            return false;
         }
         for l in &left {
             for r in &right {

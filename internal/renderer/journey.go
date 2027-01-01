@@ -11,7 +11,7 @@ import (
 
 var journeyTask = regexp.MustCompile(`^(.+?)\s*:\s*(\d+)\s*(?::\s*(.*))?$`)
 
-func renderJourney(_, rest string, opt Options) (*Picture, string, error) {
+func renderJourney(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	type task struct {
 		name, section string
 		score         int
@@ -19,7 +19,7 @@ func renderJourney(_, rest string, opt Options) (*Picture, string, error) {
 	}
 	title, section := "", ""
 	var tasks []task
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		word, arg, _ := strings.Cut(line, " ")
 		switch word {
@@ -37,6 +37,8 @@ func renderJourney(_, rest string, opt Options) (*Picture, string, error) {
 		if m := journeyTask.FindStringSubmatch(line); m != nil {
 			n, _ := strconv.Atoi(m[2])
 			tasks = append(tasks, task{m[1], section, max(0, min(5, n)), strings.TrimSpace(m[3])})
+		} else {
+			sk.add(i, line)
 		}
 	}
 	if len(tasks) == 0 {

@@ -59,16 +59,18 @@ func parseBlockTokens(line string) []string {
 	return out
 }
 
-func renderBlock(_, rest string, opt Options) (*Picture, string, error) {
+func renderBlock(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	root := &blockGrid{}
 	stack := []*blockGrid{root}
 	type link struct {
 		from, to, label string
 		style           lineStyle
+		line            int // index of its source line
+		text            string
 	}
 	var links []link
 	all := map[string]*blockItem{}
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "style ") || strings.HasPrefix(line, "classDef ") || strings.HasPrefix(line, "class ") {
 			continue
@@ -78,12 +80,16 @@ func renderBlock(_, rest string, opt Options) (*Picture, string, error) {
 			n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "columns ")))
 			if err == nil {
 				cur.columns = n
+			} else if line != "columns auto" {
+				sk.add(i, line)
 			}
 			continue
 		}
 		if line == "end" {
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		}
@@ -95,7 +101,7 @@ func renderBlock(_, rest string, opt Options) (*Picture, string, error) {
 			case "-.->":
 				st = lineDotted
 			}
-			links = append(links, link{m[1], m[4], m[2], st})
+			links = append(links, link{m[1], m[4], m[2], st, i, line})
 			continue
 		}
 		if strings.HasPrefix(line, "block") {
@@ -132,6 +138,7 @@ func renderBlock(_, rest string, opt Options) (*Picture, string, error) {
 			}
 			m := blockTok.FindStringSubmatch(tok)
 			if m == nil {
+				sk.add(i, tok)
 				continue
 			}
 			it := &blockItem{id: m[1], text: []string{m[1]}, span: 1}
@@ -254,6 +261,7 @@ func renderBlock(_, rest string, opt Options) (*Picture, string, error) {
 	for _, l := range links {
 		a, b := all[l.from], all[l.to]
 		if a == nil || b == nil {
+			sk.add(l.line, l.text)
 			continue
 		}
 		if a.y == b.y && a.h == b.h { // same row: side to side

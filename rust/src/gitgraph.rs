@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use crate::canvas::{Canvas, LineStyle};
 use crate::re::lazy_re;
+use crate::skips::Skips;
 use crate::text::width;
 use crate::{Drawn, Error, Options, Picture, Role};
 
@@ -54,7 +55,7 @@ fn get<'a>(m: &'a HashMap<String, String>, k: &str) -> &'a str {
     m.get(k).map_or("", String::as_str)
 }
 
-pub(crate) fn render(body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let mut dir = "LR";
     let first_line = body.trim().split('\n').next().unwrap_or("");
     let h: Vec<&str> = first_line.split_whitespace().collect();
@@ -82,7 +83,7 @@ pub(crate) fn render(body: &str, rest: &str, opt: &Options) -> Drawn {
             b.first = b.head;
         }
     };
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         let (word, args) = line.split_once(' ').unwrap_or((line, ""));
         let o = opts(args);
@@ -94,6 +95,7 @@ pub(crate) fn render(body: &str, rest: &str, opt: &Options) -> Drawn {
             "branch" => {
                 let name = args.split_whitespace().next().unwrap_or("");
                 if name.is_empty() || by_name.contains_key(name) {
+                    sk.add(i, line);
                     continue;
                 }
                 let order = get(&o, "order").parse::<i64>().unwrap_or(branches.len() as i64);
@@ -103,14 +105,18 @@ pub(crate) fn render(body: &str, rest: &str, opt: &Options) -> Drawn {
                 cur = branches.len() - 1;
             }
             "checkout" | "switch" => {
-                if let Some(&i) = by_name.get(args.trim()) {
-                    cur = i;
+                if let Some(&b) = by_name.get(args.trim()) {
+                    cur = b;
+                } else {
+                    sk.add(i, line);
                 }
             }
             "merge" => {
                 let name = args.split_whitespace().next().unwrap_or("");
-                let Some(&i) = by_name.get(name) else { continue };
-                let Some(h) = branches[i].head else { continue };
+                let Some(h) = by_name.get(name).and_then(|&b| branches[b].head) else {
+                    sk.add(i, line);
+                    continue;
+                };
                 let c = Commit {
                     id: get(&o, "id").into(),
                     tag: get(&o, "tag").into(),
@@ -128,7 +134,7 @@ pub(crate) fn render(body: &str, rest: &str, opt: &Options) -> Drawn {
                 }
                 add(c, cur, &mut branches, &mut commits);
             }
-            _ => {}
+            _ => sk.add(i, line),
         }
     }
     if commits.is_empty() {

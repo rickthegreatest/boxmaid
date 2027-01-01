@@ -12,7 +12,7 @@ import (
 var pieSlice = regexp.MustCompile(`^"([^"]*)"\s*:\s*([0-9.]+)\s*$`)
 
 // renderPie draws a pie chart as horizontal bars, largest first.
-func renderPie(src string, opt Options) (*Picture, string, error) {
+func renderPie(src string, opt Options, sk *skips) (*Picture, string, error) {
 	type slice struct {
 		name string
 		v    float64
@@ -37,8 +37,10 @@ func renderPie(src string, opt Options) (*Picture, string, error) {
 			v, err := strconv.ParseFloat(m[2], 64)
 			if err == nil && v > 0 && !math.IsInf(v, 0) {
 				slices = append(slices, slice{m[1], v})
+				continue
 			}
 		}
+		sk.add(i, line)
 	}
 	if len(slices) == 0 {
 		return nil, title, ErrEmpty

@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use crate::graph::{dir_of, Edge, Graph, LineStyle, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, pad_right, width};
 use crate::{Drawn, Error, Options};
 
@@ -28,8 +29,8 @@ fn cardinality(tok: &str) -> String {
     .to_string()
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let g = parse_er(rest)?;
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let g = parse_er(rest, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
@@ -40,11 +41,11 @@ fn entity(g: &mut Graph, id: &str) -> String {
     n.id.clone()
 }
 
-fn parse_er(rest: &str) -> Result<Graph, Error> {
+fn parse_er(rest: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g = Graph::new("TB");
     let mut attrs: HashMap<String, Vec<[String; 4]>> = HashMap::new();
     let mut open = String::new();
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -57,6 +58,8 @@ fn parse_er(rest: &str) -> Result<Graph, Error> {
             if let Some(m) = ER_ATTR.captures(line) {
                 let row = [m[1].to_string(), m[2].to_string(), group(&m, 3).replace(' ', ""), group(&m, 4).to_string()];
                 attrs.entry(open.clone()).or_default().push(row);
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
@@ -83,6 +86,11 @@ fn parse_er(rest: &str) -> Result<Graph, Error> {
             if group(&m, 5) == "{" {
                 open = id;
             }
+            continue;
+        }
+        // "class A b" is styling, like classDef.
+        if !line.starts_with("class ") {
+            sk.add(i, line);
         }
     }
     for (id, rows) in &attrs {

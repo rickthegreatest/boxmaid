@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use crate::graph::{dir_of, Edge, Graph, Head, LineStyle, Shape, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::label;
 use crate::{Drawn, Error, Options};
 
@@ -33,8 +34,8 @@ struct ClassInfo {
     annotations: Vec<String>,
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let g = parse_class(rest)?;
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let g = parse_class(rest, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
@@ -53,13 +54,13 @@ fn class(g: &mut Graph, info: &mut HashMap<String, ClassInfo>, id: &str, c: usiz
     id
 }
 
-fn parse_class(rest: &str) -> Result<Graph, Error> {
+fn parse_class(rest: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g = Graph::new("TB");
     let mut stack = vec![ROOT];
     let mut info: HashMap<String, ClassInfo> = HashMap::new();
     let mut notes = 0;
     let mut open: Option<String> = None; // inside "class X {"
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -93,6 +94,8 @@ fn parse_class(rest: &str) -> Result<Graph, Error> {
         if line == "}" {
             if stack.len() > 1 {
                 stack.pop();
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
@@ -159,7 +162,9 @@ fn parse_class(rest: &str) -> Result<Graph, Error> {
         }
         if !line.contains([' ', '\t']) {
             class(&mut g, &mut info, line, cur);
+            continue;
         }
+        sk.add(i, line);
     }
     for (id, ci) in &info {
         let Some(n) = g.nodes.get_mut(id) else { continue };
