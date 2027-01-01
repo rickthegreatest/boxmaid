@@ -8,6 +8,7 @@ use crate::charts::{parse_f64, trunc};
 use crate::entities::format_number as fmt_num;
 use crate::gitgraph::GIT_COLORS;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{or_str, pad_right, split_top_level, width};
 use crate::{Drawn, Error, Options, Role};
 
@@ -20,19 +21,19 @@ struct Flow {
 /// Lists each node's outflows, in flow order (sources first), as bars
 /// proportional to their value: the widths of a Sankey diagram, side by
 /// side.
-pub(crate) fn render_sankey(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_sankey(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let mut flows: Vec<Flow> = vec![];
     let mut order: HashMap<String, usize> = HashMap::new();
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
         }
         let cols = split_csv(line);
-        if cols.len() < 3 {
+        let Some(v) = cols.get(2).and_then(|v| parse_f64(v.trim())) else {
+            sk.add(i, line);
             continue;
-        }
-        let Ok(v) = parse_f64(cols[2].trim()) else { continue };
+        };
         let f = Flow { from: cols[0].trim().to_string(), to: cols[1].trim().to_string(), v };
         for n in [&f.from, &f.to] {
             if !order.contains_key(n) {
@@ -127,6 +128,8 @@ fn split_csv(line: &str) -> Vec<String> {
     out
 }
 
+// What follows the first colon of "Name":::class.
+lazy_re!(TREEMAP_CLASS, r"^::[\w-]+\s*$");
 lazy_re!(RADAR_AXIS, r"^axis\s+(.+)$");
 lazy_re!(RADAR_CURVE, r#"^curve\s+([\w-]+)(?:\["([^"]*)"\])?\s*\{(.*)\}\s*$"#);
 lazy_re!(RADAR_ITEM, r#"^([\w-]+)(?:\["([^"]*)"\])?$"#);
@@ -138,12 +141,13 @@ struct Item {
 
 /// Shows each axis with every curve's value as a bar, the values a radar
 /// chart plots around its spokes.
-pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let (mut axes, mut curves): (Vec<Item>, Vec<Item>) = (vec![], vec![]);
     let mut values: Vec<Vec<f64>> = vec![];
+    let mut curve_lines = vec![];
     let mut title = String::new();
     let mut max_v = 0f64;
-    for raw in rest.split('\n') {
+    for (n, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.starts_with("title ") {
             title = line["title".len()..].trim().trim_matches('"').to_string();
@@ -151,27 +155,48 @@ pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options) -> Drawn {
             for a in split_top_level(&m[1], ',') {
                 if let Some(m) = RADAR_ITEM.captures(a.trim()) {
                     axes.push(Item { id: m[1].to_string(), name: or_str(group(&m, 2), &m[1]) });
+                } else {
+                    sk.add(n, line);
                 }
             }
         } else if line.starts_with("max ") {
             max_v = parse_f64(line["max".len()..].trim()).unwrap_or(0.0);
-        } else if let Some(m) = RADAR_CURVE.captures(line) {
+        } else if RADAR_CURVE.is_match(line) {
+            curve_lines.push((n, line));
+        } else if !matches!(line.split(' ').next(), Some("min" | "ticks" | "graticule" | "showLegend")) {
+            sk.add(n, line);
+        }
+    }
+    // Axes may follow the curves that use them.
+    for (n, line) in curve_lines {
+        if let Some(m) = RADAR_CURVE.captures(line) {
             curves.push(Item { id: m[1].to_string(), name: or_str(group(&m, 2), &m[1]) });
             let mut vals = vec![0f64; axes.len()];
+            let mut used = true; // every value found its axis
             for (i, v) in split_top_level(&m[3], ',').iter().enumerate() {
                 let v = v.trim();
+                let mut ok = false;
+                let mut set = |j: usize, s: &str| {
+                    let f = parse_f64(s);
+                    ok = f.is_some();
+                    vals[j] = f.unwrap_or(0.0);
+                };
                 if let Some((k, val)) = v.split_once(':') {
                     // axis: value
                     for (j, a) in axes.iter().enumerate() {
                         if a.id == k.trim() {
-                            vals[j] = parse_f64(val.trim()).unwrap_or(0.0);
+                            set(j, val.trim());
                         }
                     }
-                } else if i < vals.len() {
-                    vals[i] = parse_f64(v).unwrap_or(0.0);
+                } else if i < axes.len() {
+                    set(i, v);
                 }
+                used = used && ok;
             }
             values.push(vals);
+            if !used {
+                sk.add(n, line);
+            }
         }
     }
     if axes.is_empty() || curves.is_empty() {
@@ -197,8 +222,7 @@ pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options) -> Drawn {
         cv.text(0, y, &a.name, Role::NodeText, "", true);
         for (ci, c) in curves.iter().enumerate() {
             let col = GIT_COLORS[ci % GIT_COLORS.len()];
-            // A curve read before some axes has no value for them.
-            let v = values[ci].get(ai).copied().unwrap_or(0.0);
+            let v = values[ci][ai];
             let n = (0f64.max(1f64.min(v / max_v)) * bar_w as f64 + 0.5) as i64;
             cv.text(axis_w + 2, y, &pad_right(&c.name, curve_w), Role::Muted, col, false);
             let bar = if opt.ascii { "#" } else { "█" }.repeat(n as usize);
@@ -220,11 +244,11 @@ struct TNode {
 
 /// Draws the hierarchy as nested boxes whose areas follow the values, cut
 /// alternately across and down (slice and dice).
-pub(crate) fn render_treemap(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_treemap(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let mut nodes = vec![TNode { name: String::new(), value: 0.0, indent: -1, children: vec![] }];
     let mut stack = vec![0usize];
     let mut title = String::new();
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         if raw.trim().is_empty() {
             continue;
         }
@@ -247,7 +271,11 @@ pub(crate) fn render_treemap(_body: &str, rest: &str, opt: &Options) -> Drawn {
         };
         let mut n = TNode { name: name.trim().trim_matches('"').to_string(), value: 0.0, indent, children: vec![] };
         if has_val {
-            n.value = parse_f64(val.trim()).unwrap_or(0.0);
+            let v = parse_f64(val.trim());
+            if v.is_none() && !TREEMAP_CLASS.is_match(val) {
+                sk.add(i, t);
+            }
+            n.value = v.unwrap_or(0.0);
         }
         while stack.len() > 1 && nodes[*stack.last().unwrap()].indent >= indent {
             stack.pop();

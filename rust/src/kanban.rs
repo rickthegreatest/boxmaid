@@ -3,6 +3,7 @@
 use crate::canvas::{Canvas, LineStyle};
 use crate::charts::trunc;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, width, wrap};
 use crate::{Drawn, Error, Options, Role};
 
@@ -24,15 +25,18 @@ struct Column {
 /// Draws the columns side by side, each with its cards (and their ticket,
 /// assignee and priority); columns that don't fit the width wrap to a new
 /// row of columns.
-pub(crate) fn render_kanban(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_kanban(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let mut cols: Vec<Column> = vec![];
     let mut col_indent: Option<usize> = None;
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         if raw.trim().is_empty() {
             continue;
         }
         let indent = raw.len() - raw.trim_start_matches(' ').len();
-        let Some(m) = KANBAN_ITEM.captures(raw.trim()) else { continue };
+        let Some(m) = KANBAN_ITEM.captures(raw.trim()) else {
+            sk.add(i, raw);
+            continue;
+        };
         let text = if group(&m, 2).is_empty() { group(&m, 1) } else { group(&m, 2) };
         if col_indent.is_none_or(|ci| indent <= ci) {
             col_indent = Some(indent);
@@ -122,7 +126,7 @@ fn priority_role(p: &str) -> Role {
 
 /// Draws a packet's fields as boxes on rows of 32 bits, with the bit
 /// numbers above each row.
-pub(crate) fn render_packet(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_packet(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     struct Field {
         lo: i64,
         hi: i64,
@@ -132,13 +136,16 @@ pub(crate) fn render_packet(_body: &str, rest: &str, opt: &Options) -> Drawn {
     let mut title = String::new();
     let mut next = 0i64;
     let atoi = |s: &str| s.parse::<i64>().unwrap_or(0);
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.starts_with("title ") {
             title = line["title".len()..].trim().trim_matches('"').to_string();
             continue;
         }
-        let Some(m) = PACKET_ROW.captures(line) else { continue };
+        let Some(m) = PACKET_ROW.captures(line) else {
+            sk.add(i, line);
+            continue;
+        };
         let (lo, hi);
         if !group(&m, 3).is_empty() {
             // +n: the next n bits

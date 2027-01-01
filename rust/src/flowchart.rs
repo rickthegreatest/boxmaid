@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::graph::{dir_of, Edge, Graph, Head, LineStyle, Shape, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, split_top_level};
 use crate::{Drawn, Error, Options};
 
@@ -19,18 +20,24 @@ lazy_re!(EDGE_ID, r"^[A-Za-z0-9_]+@");
 lazy_re!(META_STMT, r"^([A-Za-z0-9_]+)@\{(.*)\}$");
 lazy_re!(STYLE_KV, r"(stroke|fill|color)\s*:\s*(#[0-9a-fA-F]{3,8}|[a-zA-Z]+)");
 
-pub(crate) fn render(body: &str, _rest: &str, opt: &Options) -> Drawn {
-    let g = parse_flowchart(body)?;
+pub(crate) fn render(body: &str, _rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    sk.offset = 0; // it reads the header line too
+    let g = parse_flowchart(body, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
 /// Reads a flowchart (or graph) definition.
-pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
+pub(crate) fn parse_flowchart(src: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g: Option<Graph> = None;
     let mut stack: Vec<usize> = vec![];
     let mut class_color: HashMap<String, String> = HashMap::new();
     let mut styled: HashMap<String, String> = HashMap::new();
-    for raw in src.split('\n') {
+    let lines: Vec<&str> = src.split('\n').collect();
+    let mut next = 0; // first line after a diagram embedded in a node
+    for (i, raw) in lines.iter().enumerate() {
+        if i < next {
+            continue;
+        }
         for st in split_statements(raw) {
             let mut st = st.trim().to_string();
             if st.is_empty() {
@@ -62,6 +69,8 @@ pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
                 "end" => {
                     if stack.len() > 1 {
                         stack.pop();
+                    } else {
+                        sk.add(i, &st);
                     }
                     continue;
                 }
@@ -90,6 +99,8 @@ pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
                             // Classes may be assigned before the node appears.
                             gr.node(id.trim(), cur).classes.push(f[1].to_string());
                         }
+                    } else {
+                        sk.add(i, &st);
                     }
                     continue;
                 }
@@ -102,12 +113,24 @@ pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
                     continue;
                 }
                 "linkStyle" | "click" | "accTitle" | "accDescr" | "accTitle:" | "accDescr:" | "callback" | "interpolate" => continue,
+                // mermaid id["title"] { another diagram }
+                "mermaid" => {
+                    if let (Some(head), Some(end)) = (rest.strip_suffix('{'), block_end(&lines, i)) {
+                        if end > i && parse_chain(gr, cur, head.trim()) {
+                            sk.add(i, &st); // the node is drawn, the diagram inside isn't
+                            next = end + 1;
+                            continue;
+                        }
+                    }
+                }
                 _ => {}
             }
             if edge_meta(gr, &st) {
                 continue;
             }
-            parse_chain(gr, cur, &st);
+            if !parse_chain(gr, cur, &st) {
+                sk.add(i, &st);
+            }
         }
     }
     let Some(mut g) = g else { return Err(Error::Empty) };
@@ -126,6 +149,15 @@ pub(crate) fn parse_flowchart(src: &str) -> Result<Graph, Error> {
         return Err(Error::Empty);
     }
     Ok(g)
+}
+
+/// The line that closes the braces opened on line i.
+pub(crate) fn block_end(lines: &[&str], i: usize) -> Option<usize> {
+    let mut depth = 0i64;
+    (i..lines.len()).find(|&j| {
+        depth += lines[j].matches('{').count() as i64 - lines[j].matches('}').count() as i64;
+        depth <= 0
+    })
 }
 
 /// Splits a line at semicolons outside quotes and brackets.
@@ -150,7 +182,7 @@ fn split_statements(line: &str) -> Vec<String> {
 }
 
 /// Reads "id [title]", "id[title]", "\"title\"" or "some title".
-fn subgraph_head(s: &str) -> (String, String) {
+pub(crate) fn subgraph_head(s: &str) -> (String, String) {
     let s = s.trim();
     if let Some(i) = s.find(|c| "[(\"{".contains(c)) {
         if i > 0 && s.as_bytes()[i] != b'"' {
@@ -243,22 +275,22 @@ fn edge_meta(g: &Graph, st: &str) -> bool {
     keys > 0
 }
 
-/// Reads "A[x] --> B & C -.-> D".
-fn parse_chain(g: &mut Graph, c: usize, s: &str) {
+/// Reads "A[x] --> B & C -.-> D", and says whether it could read all of it.
+fn parse_chain(g: &mut Graph, c: usize, s: &str) -> bool {
     let mut p = ChainParser { g, c, s, i: 0 };
     let mut left = p.node_group();
     if left.is_empty() {
-        return;
+        return false;
     }
     loop {
         p.space();
         if p.done() {
-            return;
+            return true;
         }
-        let Some(e) = p.edge_op() else { return };
+        let Some(e) = p.edge_op() else { return false };
         let right = p.node_group();
         if right.is_empty() {
-            return;
+            return false;
         }
         for l in &left {
             for r in &right {
@@ -350,16 +382,9 @@ impl<'a> ChainParser<'a> {
         }
         let c = self.c;
         self.g.node(&id, c);
-        if self.rest().starts_with("@{") {
-            if let Some(end) = self.rest().find('}') {
-                if end > 0 {
-                    let data = self.rest()[2..end].to_string();
-                    shape_data(self.g.nodes.get_mut(&id).unwrap(), &data);
-                    self.i += end + 1;
-                }
-            }
-        }
+        self.metadata(&id);
         self.shape(&id);
+        self.metadata(&id);
         if self.rest().starts_with(":::") {
             self.i += 3;
             let cs = self.i;
@@ -375,6 +400,18 @@ impl<'a> ChainParser<'a> {
             self.g.nodes.get_mut(&id).unwrap().classes.push(class);
         }
         id
+    }
+
+    /// Reads "@{ shape: cyl, label: "Queue" }", before or after a shape.
+    fn metadata(&mut self, id: &str) {
+        if !self.rest().starts_with("@{") {
+            return;
+        }
+        if let Some(end) = self.rest().find('}') {
+            let data = self.rest()[2..end].to_string();
+            shape_data(self.g.nodes.get_mut(id).unwrap(), &data);
+            self.i += end + 1;
+        }
     }
 
     fn shape(&mut self, id: &str) {

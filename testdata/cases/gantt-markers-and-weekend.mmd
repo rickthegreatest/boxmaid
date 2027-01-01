@@ -1,0 +1,13 @@
+gantt
+  title Release
+  dateFormat YYYY-MM-DD
+  excludes weekends
+  weekend friday
+  section Work
+    Build :a, 2026-01-01, 3d
+    Test :b, after a, 2d
+    Support :c, 2026-01-01, until b a
+  section Ship
+    Freeze :vert, v1, 2026-01-05, 0d
+    Launch :crit, after b, 1d
+    Review day :vert, v2, 2026-01-08, 1d

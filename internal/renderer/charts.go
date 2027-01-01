@@ -13,12 +13,13 @@ var (
 	quadPoint = regexp.MustCompile(`^(.+?)\s*:\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]`)
 	axisRange = regexp.MustCompile(`^(?:"([^"]*)"|(\S+(?:\s+\S+)*?))?\s*(-?[\d.]+)\s*-->\s*(-?[\d.]+)\s*$`)
 	axisList  = regexp.MustCompile(`^(?:"([^"]*)"|([^\[]*?))?\s*\[(.*)\]\s*$`)
+	xyValue   = regexp.MustCompile(`^(\S+)\s*"([^"]*)"$`)
 	seriesRe  = regexp.MustCompile(`^(bar|line)\s*(?:"[^"]*"\s*)?\[(.*)\]\s*$`)
 )
 
 // renderQuadrant draws a quadrant chart: a box split in four with each
 // quadrant's label, the points where they fall, and the axes' ends.
-func renderQuadrant(_, rest string, opt Options) (*Picture, string, error) {
+func renderQuadrant(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	type point struct {
 		name string
 		x, y float64
@@ -27,7 +28,7 @@ func renderQuadrant(_, rest string, opt Options) (*Picture, string, error) {
 	var xAxis, yAxis [2]string
 	quads := map[int]string{}
 	var points []point
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		word, arg, _ := strings.Cut(line, " ")
 		arg = strings.TrimSpace(arg)
@@ -46,11 +47,16 @@ func renderQuadrant(_, rest string, opt Options) (*Picture, string, error) {
 		case strings.HasPrefix(word, "quadrant-"):
 			n, _ := strconv.Atoi(strings.TrimPrefix(word, "quadrant-"))
 			quads[n] = arg
+			if n < 1 || n > 4 {
+				sk.add(i, line)
+			}
 		default:
 			if m := quadPoint.FindStringSubmatch(line); m != nil {
-				x, _ := strconv.ParseFloat(m[2], 64)
-				y, _ := strconv.ParseFloat(m[3], 64)
+				x, _ := parseNumber(m[2])
+				y, _ := parseNumber(m[3])
 				points = append(points, point{strings.Trim(m[1], `"`), math.Max(0, math.Min(1, x)), math.Max(0, math.Min(1, y))})
+			} else {
+				sk.add(i, line)
 			}
 		}
 	}
@@ -112,20 +118,21 @@ func renderQuadrant(_, rest string, opt Options) (*Picture, string, error) {
 
 // xySeries is one bar or line series of an XY chart.
 type xySeries struct {
-	bar  bool
-	vals []float64
+	bar    bool
+	vals   []float64
+	labels []string // "" where a value has none
 }
 
 // renderXYChart draws bar and line series over categories or a numeric x
 // axis; "xychart-beta horizontal" lays the bars sideways.
-func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
+func renderXYChart(body, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	horizontal := strings.Contains(strings.SplitN(strings.TrimSpace(body), "\n", 2)[0], "horizontal")
 	var title, xTitle, yTitle string
 	var cats []string
 	var yMin, yMax float64
 	yRange := false
 	var all []xySeries
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		word, arg, _ := strings.Cut(line, " ")
 		arg = strings.TrimSpace(arg)
@@ -140,12 +147,14 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 				}
 			} else if m := axisRange.FindStringSubmatch(arg); m != nil {
 				xTitle = strings.TrimSpace(m[1] + m[2])
+			} else {
+				sk.add(i, line)
 			}
 		case "y-axis":
 			if m := axisRange.FindStringSubmatch(arg); m != nil {
 				yTitle = strings.TrimSpace(m[1] + m[2])
-				yMin, _ = strconv.ParseFloat(m[3], 64)
-				yMax, _ = strconv.ParseFloat(m[4], 64)
+				yMin, _ = parseNumber(m[3])
+				yMax, _ = parseNumber(m[4])
 				yRange = true
 			} else {
 				yTitle = strings.Trim(arg, `"`)
@@ -153,13 +162,23 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 		default:
 			if m := seriesRe.FindStringSubmatch(line); m != nil {
 				s := xySeries{bar: m[1] == "bar"}
-				for _, v := range strings.Split(m[2], ",") {
-					f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-					if err == nil {
-						s.vals = append(s.vals, f)
+				vals := splitTopLevel(m[2], ',')
+				for _, v := range vals {
+					v, lbl := strings.TrimSpace(v), ""
+					if m := xyValue.FindStringSubmatch(v); m != nil {
+						v, lbl = m[1], m[2]
+					}
+					if f, ok := parseNumber(v); ok {
+						s.vals, s.labels = append(s.vals, f), append(s.labels, lbl)
 					}
 				}
+				if len(s.vals) < len(vals) { // the rest would be misplaced
+					sk.add(i, line)
+					continue
+				}
 				all = append(all, s)
+			} else {
+				sk.add(i, line)
 			}
 		}
 	}
@@ -194,13 +213,14 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 	if yTitle != "" {
 		top = 1
 	}
-	nBars := 0
+	nBars, labelW := 0, 0
 	for _, s := range all {
 		if s.bar {
 			nBars++
 		}
+		labelW = max(labelW, maxWidth(s.labels))
 	}
-	colW := max(4, max(nBars*2, maxWidth(cats)+1))
+	colW := max(4, max(nBars*2, max(maxWidth(cats), labelW)+1))
 	if opt.Width > 0 {
 		colW = max(2, min(colW, (opt.Width-10)/n))
 	}
@@ -231,6 +251,15 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 	height := func(v float64) float64 { // in rows, fractional
 		return math.Max(0, math.Min(1, (v-yMin)/(yMax-yMin))) * float64(H)
 	}
+	// valueLabel goes above its point or bar, or below at the very top.
+	valueLabel := func(s xySeries, i, y int) {
+		if t := truncate(s.labels[i], colW-1); t != "" {
+			if y--; y < top {
+				y += 2
+			}
+			cv.text(x0+i*colW+(colW-width(t))/2, y, t, RoleEdgeLabel, "", false)
+		}
+	}
 	bi := 0
 	for _, s := range all {
 		if !s.bar {
@@ -245,6 +274,7 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 				cv.text(x, top+H-1-row, strings.Repeat(eighths[part], barW), RoleBar, gitColors[bi%len(gitColors)], false)
 				units -= part
 			}
+			valueLabel(s, i, top+H-max(1, int(math.Ceil(height(v)))))
 		}
 		bi++
 	}
@@ -261,6 +291,9 @@ func renderXYChart(body, rest string, opt Options) (*Picture, string, error) {
 			}
 			cv.text(x, y, "●", RoleAccent, gitColors[(li+3)%len(gitColors)], true) // on top of the bars
 			prev = [2]int{x, y}
+		}
+		for i, v := range s.vals { // over the dots
+			valueLabel(s, i, top+H-1-int(height(v)*float64(H-1)/float64(H)+0.5))
 		}
 	}
 	for i, c := range cats {
@@ -295,11 +328,12 @@ func xyHorizontal(cats []string, all []xySeries, xTitle, yTitle string, lo, hi f
 	if opt.Width > 0 {
 		W = max(10, min(60, opt.Width-nameW-12))
 	}
-	nBars := 0
+	nBars, labelW := 0, 0
 	for _, s := range all {
 		if s.bar {
 			nBars++
 		}
+		labelW = max(labelW, maxWidth(s.labels))
 	}
 	k := max(1, nBars)
 	gap := 0
@@ -314,7 +348,7 @@ func xyHorizontal(cats []string, all []xySeries, xTitle, yTitle string, lo, hi f
 	if yTitle != "" {
 		rows++
 	}
-	cv := newCanvas(nameW+W+14, rows, opt.ASCII)
+	cv := newCanvas(nameW+W+14+labelW, rows, opt.ASCII)
 	if xTitle != "" {
 		cv.text(0, 0, xTitle, RoleMuted, "", false)
 	}
@@ -340,7 +374,7 @@ func xyHorizontal(cats []string, all []xySeries, xTitle, yTitle string, lo, hi f
 				bar = strings.Repeat("#", (units+4)/8)
 			}
 			cv.text(nameW+2, y, bar, RoleBar, gitColors[bi%len(gitColors)], false)
-			cv.text(nameW+3+width(bar), y, formatNumber(v), RoleMuted, "", false)
+			cv.text(nameW+3+width(bar), y, strings.TrimSpace(formatNumber(v)+" "+s.labels[i]), RoleMuted, "", false)
 		}
 		bi++
 	}
@@ -360,6 +394,11 @@ func xyHorizontal(cats []string, all []xySeries, xTitle, yTitle string, lo, hi f
 			}
 			cv.text(x, y, "●", RoleAccent, gitColors[(li+3)%len(gitColors)], true)
 			prev = [2]int{x, y}
+		}
+		for i, v := range s.vals[:min(len(s.vals), len(cats))] { // over the dots
+			if s.labels[i] != "" {
+				cv.text(nameW+4+min(W-1, int(frac(v)*float64(W-1)+0.5)), block(i)+(k-1)/2, s.labels[i], RoleEdgeLabel, "", false)
+			}
 		}
 	}
 	if yTitle != "" {

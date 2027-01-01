@@ -3,6 +3,7 @@ package boxmaid
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 // and in ASCII at width 80, must match testdata/golden exactly. The Rust
 // crate checks the same files, so the two implementations can't drift.
 //
-//	go test -run Golden -update   rewrites the golden files
+//	go test -run Golden -update   rewrites the golden files and testdata/skipped
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
@@ -57,6 +58,62 @@ func TestGolden(t *testing.T) {
 			if got != string(want) {
 				t.Errorf("%s differs from its golden file:\n--- got\n%s\n--- want\n%s", path, got, want)
 			}
+		}
+	}
+}
+
+// skippedText lists what a rendering left out, one "LINE<tab>STATEMENT" each.
+func skippedText(src string) string {
+	p, err := Render(src, Options{Width: 100})
+	if err != nil {
+		return "error: " + err.Error() + "\n"
+	}
+	var b strings.Builder
+	for _, s := range p.Skipped {
+		fmt.Fprintf(&b, "%d\t%s\n", s.Line, s.Text)
+	}
+	return b.String()
+}
+
+// Every testdata/skipped/*.mmd must report exactly the statements in the .txt
+// beside it. The Rust crate checks the same files.
+func TestGoldenSkipped(t *testing.T) {
+	cases, _ := filepath.Glob("testdata/skipped/*.mmd")
+	if len(cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, c := range cases {
+		src, err := os.ReadFile(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := skippedText(string(src))
+		path := strings.TrimSuffix(c, ".mmd") + ".txt"
+		if *update {
+			if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("%s: no expected file (run go test -run Golden -update)", path)
+		} else if got != string(want) {
+			t.Errorf("%s skips\n%s\nwant\n%s", c, got, want)
+		}
+	}
+}
+
+// The golden cases use supported syntax only, so nothing may be reported.
+func TestCasesAreUnderstood(t *testing.T) {
+	cases, _ := filepath.Glob("testdata/cases/*.mmd")
+	for _, c := range cases {
+		src, err := os.ReadFile(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, err := Render(string(src), Options{}); err == nil && len(p.Skipped) > 0 {
+			t.Errorf("%s skips %+v", c, p.Skipped)
 		}
 	}
 }

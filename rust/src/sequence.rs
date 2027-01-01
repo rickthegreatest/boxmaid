@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use crate::canvas::{CCell, Canvas, LineStyle, BIT_DOWN, BIT_UP};
 use crate::graph::Head;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, max_width, width, wrap};
 use crate::{Drawn, Error, Options, Picture, Role};
 
@@ -143,9 +144,9 @@ impl Parser {
     }
 }
 
-fn parse_sequence(src: &str) -> Result<Parser, Error> {
+fn parse_sequence(src: &str, sk: &mut Skips) -> Result<Parser, Error> {
     let mut p = Parser::default();
-    for raw in src.split('\n') {
+    for (i, raw) in src.split('\n').enumerate() {
         let t = raw.trim();
         let line = t.strip_suffix(';').unwrap_or(t).trim();
         if line.is_empty() {
@@ -163,7 +164,7 @@ fn parse_sequence(src: &str) -> Result<Parser, Error> {
                 continue;
             }
             "autonumber" => {
-                p.auto = true;
+                p.auto = rest != "off";
                 continue;
             }
             "link" | "links" | "acctitle" | "accdescr" | "acctitle:" | "accdescr:" | "destroy" => continue,
@@ -183,6 +184,8 @@ fn parse_sequence(src: &str) -> Result<Parser, Error> {
                     let mut e = Event::new(Kind::Create);
                     e.who = q;
                     p.events.push(e);
+                } else {
+                    sk.add(i, line);
                 }
                 continue;
             }
@@ -220,6 +223,8 @@ fn parse_sequence(src: &str) -> Result<Parser, Error> {
                     e.block = b;
                     e.label = vec![word.to_string(), label(rest).join(" ")];
                     p.events.push(e);
+                } else {
+                    sk.add(i, line);
                 }
                 continue;
             }
@@ -230,6 +235,8 @@ fn parse_sequence(src: &str) -> Result<Parser, Error> {
                     p.events.push(e);
                 } else if p.group.is_some() {
                     p.group = None;
+                } else {
+                    sk.add(i, line);
                 }
                 continue;
             }
@@ -301,6 +308,7 @@ fn parse_sequence(src: &str) -> Result<Parser, Error> {
             p.touch(from.min(to), hi);
             continue;
         }
+        sk.add(i, line);
     }
     if p.parts.is_empty() {
         return Err(Error::Empty);
@@ -361,8 +369,8 @@ fn is_color_name(s: &str) -> bool {
 
 /// Parses and draws a sequence diagram, wrapping message labels tighter
 /// until it fits.
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let mut p = parse_sequence(rest)?;
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let mut p = parse_sequence(rest, sk)?;
     let mut best: Option<Picture> = None;
     for wrap_at in [40, 28, 20, 14] {
         let pic = p.draw(wrap_at, opt.ascii);

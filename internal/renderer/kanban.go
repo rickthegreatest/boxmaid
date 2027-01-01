@@ -17,7 +17,7 @@ var (
 // renderKanban draws the columns side by side, each with its cards (and
 // their ticket, assignee and priority); columns that don't fit the width
 // wrap to a new row of columns.
-func renderKanban(_, rest string, opt Options) (*Picture, string, error) {
+func renderKanban(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	type card struct {
 		text []string
 		meta string
@@ -29,13 +29,14 @@ func renderKanban(_, rest string, opt Options) (*Picture, string, error) {
 	}
 	var cols []*column
 	colIndent := -1
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
 		indent := len(raw) - len(strings.TrimLeft(raw, " "))
 		m := kanbanItem.FindStringSubmatch(strings.TrimSpace(raw))
 		if m == nil {
+			sk.add(i, raw)
 			continue
 		}
 		text := m[2]
@@ -144,7 +145,7 @@ func priorityRole(p string) Role {
 
 // renderPacket draws a packet's fields as boxes on rows of 32 bits, with
 // the bit numbers above each row.
-func renderPacket(_, rest string, opt Options) (*Picture, string, error) {
+func renderPacket(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	type field struct {
 		lo, hi int
 		name   string
@@ -152,7 +153,7 @@ func renderPacket(_, rest string, opt Options) (*Picture, string, error) {
 	var fields []field
 	title := ""
 	next := 0
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		if strings.HasPrefix(line, "title ") {
 			title = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "title")), `"`)
@@ -160,6 +161,7 @@ func renderPacket(_, rest string, opt Options) (*Picture, string, error) {
 		}
 		m := packetRow.FindStringSubmatch(line)
 		if m == nil {
+			sk.add(i, line)
 			continue
 		}
 		var lo, hi int

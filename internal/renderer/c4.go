@@ -11,11 +11,12 @@ import (
 
 var c4Call = regexp.MustCompile(`^(\w+)\s*\((.*)\)\s*(\{)?\s*$`)
 
-func parseC4(src string) (*graph, string, error) {
+func parseC4(src string, sk *skips) (*graph, string, error) {
 	g := newGraph("TB")
 	stack := []*cluster{g.root}
 	title := ""
-	for _, raw := range strings.Split(src, "\n") {
+	var refs []reference
+	for i, raw := range strings.Split(src, "\n") {
 		line := strings.TrimSpace(raw)
 		cur := stack[len(stack)-1]
 		switch {
@@ -24,6 +25,8 @@ func parseC4(src string) (*graph, string, error) {
 		case line == "}":
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		case strings.HasPrefix(line, "title "):
@@ -32,6 +35,7 @@ func parseC4(src string) (*graph, string, error) {
 		}
 		m := c4Call.FindStringSubmatch(line)
 		if m == nil {
+			sk.add(i, line)
 			continue
 		}
 		fn, args := m[1], c4Args(m[2])
@@ -64,6 +68,7 @@ func parseC4(src string) (*graph, string, error) {
 				e.label = append(e.label, "["+t+"]")
 			}
 			g.edges = append(g.edges, e)
+			refs = append(refs, reference{i, line, e.from, e.to})
 		case strings.HasPrefix(lower, "update") || strings.HasPrefix(lower, "addelementtag") || strings.HasPrefix(lower, "addreltag"):
 		default:
 			// Person, System, Container, Component and their _Ext/Db/Queue
@@ -101,6 +106,7 @@ func parseC4(src string) (*graph, string, error) {
 		}
 	}
 	g.finish()
+	sk.dangling(g, refs)
 	if len(g.nodes) == 0 {
 		return nil, title, ErrEmpty
 	}

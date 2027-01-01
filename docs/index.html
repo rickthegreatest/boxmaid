@@ -13,6 +13,7 @@
   <meta property="og:image" content="https://rickthegreatest.github.io/boxmaid/assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0b1220">
+  <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt">
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -21,7 +22,7 @@
     <nav aria-label="Main navigation">
       <a href="#demo">Demo</a>
       <a href="https://github.com/rickthegreatest/boxmaid#readme">Docs</a>
-      <a href="https://github.com/rickthegreatest/boxmaid/blob/main/docs/agents.md">For agents</a>
+      <a href="#agents-title">For agents</a>
       <a href="https://github.com/rickthegreatest/boxmaid">GitHub ↗</a>
     </nav>
   </header>
@@ -59,8 +60,8 @@
       <div class="command"><pre><code id="install-command">go install github.com/rickthegreatest/boxmaid/cmd/boxmaid@latest</code></pre><button type="button" data-copy="install-command">Copy</button></div>
       <p>Prefer Rust? Install the same CLI from <a href="https://crates.io/crates/boxmaid">crates.io</a>:</p>
       <div class="command"><pre><code id="rust-install-command">cargo install boxmaid --locked</code></pre><button type="button" data-copy="rust-install-command">Copy</button></div>
-      <div class="command"><pre><code id="render-command">boxmaid -w 80 -color never -require-fit diagram.mmd</code></pre><button type="button" data-copy="render-command">Copy</button></div>
-      <p class="detail">Go CLI: Go 1.22+ · Bubble Tea module: Go 1.24+ · Rust: 1.88+</p>
+      <div class="command"><pre><code id="render-command">boxmaid -w 80 diagram.mmd</code></pre><button type="button" data-copy="render-command">Copy</button></div>
+      <p class="detail">Go CLI: Go 1.22+ · Bubble Tea module: Go 1.26+ · Rust: 1.88+</p>
       <p>Want to embed it? Start with the <a href="https://github.com/rickthegreatest/boxmaid#how-do-i-use-the-go-library">Go API</a> or <a href="https://github.com/rickthegreatest/boxmaid#how-do-i-use-the-rust-crate">Rust API</a>.</p>
     </section>
     <section class="section" aria-labelledby="examples-title">
@@ -69,10 +70,10 @@
       <img class="gallery" src="assets/gallery.svg" width="1200" height="716" loading="lazy" alt="A CLI and renderer exchange messages in a sequence diagram; a class diagram shows Renderer producing Picture with cells, width, and height.">
     </section>
     <section class="section bottom" aria-labelledby="agents-title">
-      <div><p class="eyebrow">BUILT TO BE EMBEDDED</p><h2 id="agents-title">Using an agent or building a TUI?</h2><p>Explicit widths, predictable exit codes, semantic cell styling, and browser fallback links. Read the integration contracts and keep the original Mermaid source.</p></div>
+      <div><p class="eyebrow">BUILT TO BE EMBEDDED</p><h2 id="agents-title">Using an agent or building a TUI?</h2><p>Agents get one JSON object with the drawing, or the exact lines to fix. TUIs get a grid of cells to style.</p><div class="command"><pre><code id="agent-command">boxmaid -json -strict -w 80 diagram.mmd</code></pre><button type="button" data-copy="agent-command">Copy</button></div></div>
       <div class="actions"><a class="button" href="https://github.com/rickthegreatest/boxmaid/blob/main/docs/agents.md">Agent guide ↗</a><a class="button" href="https://github.com/rickthegreatest/boxmaid/blob/main/docs/architecture.md">Architecture ↗</a></div>
     </section>
-    <aside class="limits"><strong>What should I know?</strong> Boxmaid renders a selective subset of Mermaid. Some charts use terminal-friendly bars or lists, and unsupported statements may be skipped. Check the <a href="https://github.com/rickthegreatest/boxmaid/blob/main/docs/syntax.md">syntax reference</a> when fidelity matters.</aside>
+    <aside class="limits"><strong>What should I know?</strong> Boxmaid renders a selective subset of Mermaid. Some charts use terminal-friendly bars or lists. Statements it doesn’t understand are left out and reported with their line number. Check the <a href="https://github.com/rickthegreatest/boxmaid/blob/main/docs/syntax.md">syntax reference</a> when fidelity matters.</aside>
   </main>
   <footer class="wrap"><span>boxmaid · MIT</span><a href="https://github.com/rickthegreatest/boxmaid/discussions/1">Join the launch discussion ↗</a><a href="https://github.com/rickthegreatest/boxmaid/issues">Report an issue ↗</a></footer>
   <span class="sr-only" id="copy-status" role="status" aria-live="polite"></span>

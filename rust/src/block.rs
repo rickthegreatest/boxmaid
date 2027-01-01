@@ -1,6 +1,7 @@
 //! Block diagrams put blocks on the grid their source describes: "columns
 //! 3", blocks that span columns ("a:2"), empty space, and nested blocks
-//! with columns of their own. Edges run through the gaps between rows,
+//! with columns of their own. A block arrow is its label beside
+//! arrowheads, without a box. Edges run through the gaps between rows,
 //! each on its own track.
 
 use std::collections::HashMap;
@@ -8,6 +9,7 @@ use std::collections::HashMap;
 use crate::canvas::{Canvas, LineStyle};
 use crate::graph::Shape;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, max_width, width};
 use crate::{Drawn, Error, Options, Role};
 
@@ -18,6 +20,8 @@ struct Item {
     span: i64,
     space: bool,
     shape: Shape,
+    /// Text without a box: id<["text"]>(right).
+    arrow: bool,
     /// A nested block's grid.
     children: Option<usize>,
     // placed
@@ -35,6 +39,7 @@ struct Grid {
 }
 
 lazy_re!(BLOCK_TOK, r#"^([\w-]+)(?:(\(\(|\(\[|\[\(|\[\[|\{\{|\(|\[|\{|>)"?(.*?)"?(\)\)|\]\)|\)\]|\]\]|\}\}|\)|\]|\}))?(?::(\d+))?$"#);
+lazy_re!(BLOCK_ARROW, r#"^([\w-]+)<\["?(.*?)"?\]>\(([a-z, ]+)\)(?::(\d+))?$"#);
 lazy_re!(BLOCK_EDGE, r#"^([\w-]+)\s*(?:--\s*"([^"]*)"\s*)?(-->|---|==>|-\.->)\s*([\w-]+)$"#);
 
 /// Splits on spaces outside brackets and quotes.
@@ -62,11 +67,38 @@ fn parse_block_tokens(line: &str) -> Vec<&str> {
     out
 }
 
+/// The label of a block arrow with a head for each direction, or None when
+/// one isn't known.
+fn arrow_text(text: &str, dirs: &str) -> Option<String> {
+    let (mut left, mut right) = (vec![], vec![]);
+    for d in dirs.split(',') {
+        match d.trim() {
+            "left" => left.push("◄"),
+            "right" => right.push("►"),
+            "up" => right.push("▲"),
+            "down" => right.push("▼"),
+            "x" => {
+                left.push("◄");
+                right.push("►");
+            }
+            "y" => right.extend(["▲", "▼"]),
+            _ => return None,
+        }
+    }
+    left.push(text);
+    left.extend(right);
+    let words = left.iter().flat_map(|s| s.split([' ', '\t'])).filter(|w| !w.is_empty());
+    Some(words.collect::<Vec<_>>().join(" "))
+}
+
 struct Link {
     from: String,
     to: String,
     label: String,
     style: LineStyle,
+    /// Index and text of its source line.
+    line: usize,
+    text: String,
 }
 
 struct Board {
@@ -128,6 +160,10 @@ impl Board {
                 self.draw(cv, ch);
                 continue;
             }
+            if it.arrow {
+                cv.text(it.x + (it.w - width(&it.text[0])) / 2, it.y + 1, &it.text[0], Role::Arrow, "", true);
+                continue;
+            }
             let round = matches!(it.shape, Shape::Round | Shape::Stadium | Shape::Circle | Shape::Cylinder);
             let role = if it.shape == Shape::Rhombus { Role::Decision } else { Role::Node };
             cv.draw_box(it.x, it.y, it.w, it.h, LineStyle::Solid, round, it.shape == Shape::Subroutine, role, "");
@@ -138,13 +174,13 @@ impl Board {
     }
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let mut b = Board { items: vec![], grids: vec![Grid::default()], cell_w: 0, gap_y: 3 };
     let mut stack = vec![0usize];
     let mut links: Vec<Link> = vec![];
     let mut all: HashMap<String, usize> = HashMap::new();
     let atoi = |s: &str| s.parse::<i64>().ok();
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with("style ") || line.starts_with("classDef ") || line.starts_with("class ") {
             continue;
@@ -153,12 +189,16 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
         if let Some(n) = line.strip_prefix("columns ") {
             if let Some(n) = atoi(n.trim()) {
                 b.grids[cur].columns = n;
+            } else if line != "columns auto" {
+                sk.add(i, line);
             }
             continue;
         }
         if line == "end" {
             if stack.len() > 1 {
                 stack.pop();
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
@@ -168,7 +208,7 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
                 "-.->" => LineStyle::Dotted,
                 _ => LineStyle::Solid,
             };
-            links.push(Link { from: m[1].to_string(), to: m[4].to_string(), label: group(&m, 2).to_string(), style });
+            links.push(Link { from: m[1].to_string(), to: m[4].to_string(), label: group(&m, 2).to_string(), style, line: i, text: line.to_string() });
             continue;
         }
         if let Some(spec) = line.strip_prefix("block") {
@@ -209,7 +249,20 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
                 b.grids[cur].items.push(b.items.len() - 1);
                 continue;
             }
-            let Some(m) = BLOCK_TOK.captures(tok) else { continue };
+            if let Some(m) = BLOCK_ARROW.captures(tok) {
+                if let Some(text) = arrow_text(&label(&m[2]).join(" "), &m[3]) {
+                    let span = 1.max(atoi(group(&m, 4)).unwrap_or(0));
+                    let it = Item { id: m[1].to_string(), text: vec![text], span, arrow: true, ..Default::default() };
+                    all.insert(it.id.clone(), b.items.len());
+                    b.grids[cur].items.push(b.items.len());
+                    b.items.push(it);
+                    continue;
+                }
+            }
+            let Some(m) = BLOCK_TOK.captures(tok) else {
+                sk.add(i, tok);
+                continue;
+            };
             let mut it = Item { id: m[1].to_string(), text: vec![m[1].to_string()], span: 1, ..Default::default() };
             if !group(&m, 3).is_empty() {
                 it.text = label(group(&m, 3));
@@ -264,7 +317,10 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
     // below the source, along its own track, and into the target.
     let mut track_of: HashMap<i64, i64> = HashMap::new();
     for l in &links {
-        let Some((a, t)) = both(l) else { continue };
+        let Some((a, t)) = both(l) else {
+            sk.add(l.line, &l.text);
+            continue;
+        };
         let (a, t) = (&b.items[a], &b.items[t]);
         if a.y == t.y && a.h == t.h {
             // same row: side to side

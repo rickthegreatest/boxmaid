@@ -33,7 +33,7 @@ func mindText(s string) []string {
 	return label(s)
 }
 
-func renderMindmap(_, rest string, opt Options) (*Picture, string, error) {
+func renderMindmap(_, rest string, opt Options, _ *skips) (*Picture, string, error) {
 	var root *mindNode
 	var stack []*mindNode
 	for _, raw := range strings.Split(rest, "\n") {

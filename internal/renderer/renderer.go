@@ -64,12 +64,14 @@ func (c Cell) IsContinuation() bool { return c.wide }
 
 // Picture is a drawn diagram.
 type Picture struct {
-	Kind   string // flowchart, sequence, class, state, er, gantt, …
-	Title  string
-	W, H   int
-	Cells  [][]Cell
-	canvas *canvas
-	x, y   int
+	Kind  string // flowchart, sequence, class, state, er, gantt, …
+	Title string
+	W, H  int
+	Cells [][]Cell
+	// Skipped lists the statements that were not drawn, in source order.
+	Skipped []Skipped
+	canvas  *canvas
+	x, y    int
 }
 
 // CellAt resolves a cell from the selected canvas or a materialized picture.
@@ -116,8 +118,8 @@ var ErrInvalidUTF8 = errors.New("source is not valid UTF-8")
 
 // renderer draws one kind of diagram. body is the whole source (front
 // matter removed), rest what follows the header line. It returns the
-// picture and a title found in the source.
-type renderer func(body, rest string, opt Options) (*Picture, string, error)
+// picture and a title found in the source, and reports what it skips to sk.
+type renderer func(body, rest string, opt Options, sk *skips) (*Picture, string, error)
 
 // kinds maps a diagram's header word to its renderer and the name of its
 // kind.
@@ -136,29 +138,31 @@ func register(name string, draw renderer, headers ...string) {
 }
 
 func init() {
-	graphKind := func(parse func(body, rest string) (*graph, string, error)) renderer {
-		return func(body, rest string, opt Options) (*Picture, string, error) {
+	graphKind := func(parse func(body, rest string, sk *skips) (*graph, string, error)) renderer {
+		return func(body, rest string, opt Options, sk *skips) (*Picture, string, error) {
 			var title string
 			p, err := fitGraph(func() (*graph, error) {
-				g, t, err := parse(body, rest)
+				g, t, err := parse(body, rest, sk)
 				title = t
 				return g, err
 			}, opt)
 			return p, title, err
 		}
 	}
-	register("flowchart", graphKind(func(body, _ string) (*graph, string, error) {
-		g, err := parseFlowchart(body)
+	register("flowchart", graphKind(func(body, _ string, sk *skips) (*graph, string, error) {
+		sk.offset = 0 // it reads the header line too
+		g, err := parseFlowchart(body, sk)
 		return g, "", err
 	}), "flowchart", "graph", "flowchart-elk")
-	register("state", graphKind(func(_, rest string) (*graph, string, error) {
-		g, err := parseState(rest)
+	register("state", graphKind(func(_, rest string, sk *skips) (*graph, string, error) {
+		g, err := parseState(rest, sk)
 		return g, "", err
 	}), "stateDiagram", "stateDiagram-v2")
-	register("c4", graphKind(func(_, rest string) (*graph, string, error) { return parseC4(rest) }),
+	register("c4", graphKind(func(_, rest string, sk *skips) (*graph, string, error) { return parseC4(rest, sk) }),
 		"C4Context", "C4Container", "C4Component", "C4Dynamic", "C4Deployment")
-	register("sequence", func(_, rest string, opt Options) (*Picture, string, error) { return renderSequence(rest, opt) },
-		"sequenceDiagram")
+	register("sequence", func(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
+		return renderSequence(rest, opt, sk)
+	}, "sequenceDiagram")
 	register("class", graphKind(parseClass), "classDiagram", "classDiagram-v2")
 	register("er", graphKind(parseER), "erDiagram")
 	register("gantt", renderGantt, "gantt")
@@ -176,7 +180,10 @@ func init() {
 	register("requirement", graphKind(parseRequirement), "requirementDiagram")
 	register("architecture", graphKind(parseArchitecture), "architecture-beta", "architecture")
 	register("block", renderBlock, "block-beta", "block")
-	register("pie", func(body, _ string, opt Options) (*Picture, string, error) { return renderPie(body, opt) }, "pie")
+	register("pie", func(body, _ string, opt Options, sk *skips) (*Picture, string, error) {
+		sk.offset = 0 // it reads the header line too
+		return renderPie(body, opt, sk)
+	}, "pie")
 }
 
 // Render parses and draws a diagram.
@@ -184,8 +191,9 @@ func Render(src string, opt Options) (*Picture, error) {
 	if !utf8.ValidString(src) {
 		return nil, ErrInvalidUTF8
 	}
-	body, title := Clean(src)
-	header, rest := detect(body)
+	body, title, lines := clean(src)
+	body, lines = joinLabels(body, lines)
+	header, rest, at := detect(body)
 	if header == "" {
 		return nil, ErrEmpty
 	}
@@ -193,14 +201,20 @@ func Render(src string, opt Options) (*Picture, error) {
 	if !ok {
 		return nil, &UnsupportedError{header}
 	}
-	p, t, err := k.draw(body, rest, opt)
+	sk := &skips{lines: lines, offset: at + 1, config: configOf(src)}
+	p, t, err := k.draw(body, rest, opt, sk)
+	skipped := sk.sorted()
+	if err == ErrEmpty && len(skipped) > 0 {
+		// The source has content; none of it could be drawn.
+		return nil, fmt.Errorf("nothing to draw; line %d not understood: %s", skipped[0].Line, skipped[0].Text)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if title == "" {
 		title = t
 	}
-	p.Kind, p.Title = k.name, title
+	p.Kind, p.Title, p.Skipped = k.name, title, skipped
 	return p, nil
 }
 
@@ -225,34 +239,127 @@ var (
 	frontmatter = regexp.MustCompile(`(?s)\A\s*---\s*\n(.*?)\n\s*---\s*\n`)
 	directive   = regexp.MustCompile(`(?s)%%\{.*?\}%%`)
 	fmTitle     = regexp.MustCompile(`(?m)^\s*title\s*:\s*(.+?)\s*$`)
+	accBlock    = regexp.MustCompile(`^accDescr\s*\{`)
 )
 
-// Clean drops front matter, %%{init}%% directives and %% comments, and
-// returns the front matter's title if it has one.
+// Clean drops front matter, %%{init}%% directives, %% comments and
+// accDescr { … } blocks, and returns the front matter's title if it has one.
 func Clean(src string) (body, title string) {
+	body, title, _ = clean(src)
+	return body, title
+}
+
+// clean also returns the source line, from 1, of each line of the body.
+func clean(src string) (body, title string, nos []int) {
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	src = strings.ReplaceAll(src, "\t", "    ")
+	line := 1
 	if m := frontmatter.FindStringSubmatchIndex(src); m != nil {
 		fm := src[m[2]:m[3]]
 		if t := fmTitle.FindStringSubmatch(fm); t != nil {
 			title = strings.Trim(t[1], `"'`)
 		}
+		line += strings.Count(src[:m[1]], "\n")
 		src = src[m[1]:]
 	}
-	src = directive.ReplaceAllString(src, "")
+	// A directive can span lines, and removing it joins what is around it.
+	var b strings.Builder
+	at := []int{line}
+	blank := true // only spaces so far on the current line
+	keep := func(s string) {
+		b.WriteString(s)
+		for i := 0; i < len(s); i++ {
+			switch s[i] {
+			case '\n':
+				line++
+				at = append(at, line)
+				blank = true
+			case ' ':
+			default:
+				blank = false
+			}
+		}
+	}
+	last := 0
+	for _, m := range directive.FindAllStringIndex(src, -1) {
+		keep(src[last:m[0]])
+		line += strings.Count(src[m[0]:m[1]], "\n")
+		if blank {
+			at[len(at)-1] = line
+		}
+		last = m[1]
+	}
+	keep(src[last:])
+	all := strings.Split(b.String(), "\n")
 	var lines []string
-	for _, l := range strings.Split(src, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), "%%") {
+	for i := 0; i < len(all); i++ {
+		t := strings.TrimSpace(all[i])
+		if strings.HasPrefix(t, "%%") {
 			continue
 		}
-		lines = append(lines, l)
+		if accBlock.MatchString(t) {
+			if end := closingBrace(all, i); end >= 0 {
+				i = end
+				continue
+			}
+		}
+		lines = append(lines, all[i])
+		nos = append(nos, at[i])
 	}
-	return strings.Join(lines, "\n"), title
+	return strings.Join(lines, "\n"), title, nos
 }
 
-// detect is the diagram's header (its first word) and the text after the
-// header line.
-func detect(body string) (kind, rest string) {
+// configOf is the front matter and directives of a source, for the few
+// settings that change what a diagram says.
+func configOf(src string) string {
+	src = strings.ReplaceAll(src, "\r\n", "\n")
+	return frontmatter.FindString(src) + strings.Join(directive.FindAllString(src, -1), "\n")
+}
+
+var (
+	labelStart = regexp.MustCompile(`[\[({|>]\s*"[^"]*$`)
+	labelEnd   = regexp.MustCompile(`^[^"]*"\s*[\])}|]`)
+)
+
+// joinLabels puts a quoted label that runs over several lines on one line,
+// with <br> for its line breaks, since parsers read line by line. nos holds
+// the source line of each line.
+func joinLabels(body string, nos []int) (string, []int) {
+	lines := strings.Split(body, "\n")
+	var out []string
+	var at []int
+	for i := 0; i < len(lines); i++ {
+		l, no := lines[i], nos[i]
+		for strings.Count(l, `"`)%2 == 1 && labelStart.MatchString(l) {
+			end := i + 1
+			for end < len(lines) && !strings.Contains(lines[end], `"`) {
+				end++
+			}
+			if end == len(lines) || !labelEnd.MatchString(lines[end]) {
+				break // a stray quote, not a label
+			}
+			for ; i < end; i++ {
+				l += "<br>" + strings.TrimSpace(lines[i+1])
+			}
+		}
+		out, at = append(out, l), append(at, no)
+	}
+	return strings.Join(out, "\n"), at
+}
+
+// closingBrace is the first line from i on with a "}", or -1.
+func closingBrace(lines []string, i int) int {
+	for ; i < len(lines); i++ {
+		if strings.Contains(lines[i], "}") {
+			return i
+		}
+	}
+	return -1
+}
+
+// detect is the diagram's header (its first word), the text after the
+// header line, and that line's index.
+func detect(body string) (kind, rest string, at int) {
 	lines := strings.Split(body, "\n")
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
@@ -261,16 +368,16 @@ func detect(body string) (kind, rest string) {
 		}
 		kind = strings.TrimSuffix(strings.Fields(t)[0], ";")
 		kind = strings.TrimSuffix(kind, ":")
-		return kind, strings.Join(lines[i+1:], "\n")
+		return kind, strings.Join(lines[i+1:], "\n"), i
 	}
-	return "", ""
+	return "", "", 0
 }
 
 // Kind is the diagram's header as its source names it ("flowchart",
 // "sequenceDiagram", "gantt"…), or "" for an empty one.
 func Kind(src string) string {
 	body, _ := Clean(src)
-	k, _ := detect(body)
+	k, _, _ := detect(body)
 	return k
 }
 

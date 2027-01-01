@@ -1,0 +1,12 @@
+classDiagram
+  class `Animal Class!`
+  class `Pet Shop`["Shop"]
+  class Shape <<interface>>
+  class Box~T~ <<entity>> {
+    +T value
+  }
+  `Animal Class!` "1" <|--|> "2" `Pet Shop` : uses `both`
+  Shape *--* Box~T~
+  Box~T~ <..> Shape
+  note for `Animal Class!` "Quoted"
+  `Animal Class!` : +speak()

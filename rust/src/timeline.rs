@@ -9,6 +9,7 @@
 //! ```
 
 use crate::canvas::{Canvas, LineStyle};
+use crate::skips::Skips;
 use crate::text::{width, wrap};
 use crate::{Drawn, Error, Options, Role};
 
@@ -18,7 +19,7 @@ struct Period {
     events: Vec<String>,
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, _sk: &mut Skips) -> Drawn {
     let (mut title, mut section) = (String::new(), String::new());
     let mut periods: Vec<Period> = vec![];
     for raw in rest.split('\n') {

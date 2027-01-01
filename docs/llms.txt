@@ -1,0 +1,25 @@
+# Boxmaid
+
+> Draws Mermaid diagrams as Unicode or ASCII terminal text. One command-line tool and two native libraries (Go and Rust) with identical output, plus Bubble Tea and Ratatui widgets. Runs offline, without a browser or JavaScript.
+
+Start with `boxmaid -json -strict -w 80 diagram.mmd`. It prints one JSON object with the drawing, or the lines that were not understood. `-json` and `-strict` need version 0.2.0 or later.
+
+Exit codes: 0 drawn, 1 cannot be drawn, 2 bad flags or input, 3 too wide (`-require-fit`), 4 not fully understood (`-strict`).
+
+## Use it
+
+- [Agent guide](https://rickthegreatest.github.io/boxmaid/agents.md): commands, JSON fields, exit codes, and Go and Rust examples
+- [Supported syntax](https://rickthegreatest.github.io/boxmaid/syntax.md): what each of the 22 diagram types understands
+- [README](https://raw.githubusercontent.com/rickthegreatest/boxmaid/main/README.md): installation and an overview
+- [Agent skill](https://raw.githubusercontent.com/rickthegreatest/boxmaid/main/skills/boxmaid/SKILL.md): ready to install in Claude Code and other agents that read skills
+- [Go API](https://pkg.go.dev/github.com/rickthegreatest/boxmaid) and [Rust API](https://docs.rs/boxmaid)
+
+## Change it
+
+- [Repository instructions](https://raw.githubusercontent.com/rickthegreatest/boxmaid/main/AGENTS.md): how to check a change and what has to stay true
+- [Architecture](https://rickthegreatest.github.io/boxmaid/architecture.md): pipeline and code map
+
+## Optional
+
+- [TUI demo](https://rickthegreatest.github.io/boxmaid/demo.md): Bubble Tea and Ratatui walkthrough
+- [Changelog](https://raw.githubusercontent.com/rickthegreatest/boxmaid/main/CHANGELOG.md)

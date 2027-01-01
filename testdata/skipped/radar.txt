@@ -1,0 +1,3 @@
+4	curve y{1, 2, many}
+5	curve z{a: 1, nowhere: 2}
+8	polygon please

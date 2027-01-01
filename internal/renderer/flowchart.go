@@ -38,12 +38,17 @@ func dirOf(s string) string {
 }
 
 // parseFlowchart reads a flowchart (or graph) definition.
-func parseFlowchart(src string) (*graph, error) {
+func parseFlowchart(src string, sk *skips) (*graph, error) {
 	var g *graph
 	var stack []*cluster
 	classColor := map[string]string{}
 	styled := map[string]string{} // node id → colour from a style statement
-	for _, raw := range strings.Split(src, "\n") {
+	lines := strings.Split(src, "\n")
+	embedded := -1 // last line of a diagram embedded in a node
+	for i, raw := range lines {
+		if i <= embedded {
+			continue
+		}
 		for _, st := range splitStatements(raw) {
 			st = strings.TrimSpace(st)
 			if st == "" {
@@ -72,6 +77,8 @@ func parseFlowchart(src string) (*graph, error) {
 			case "end":
 				if len(stack) > 1 {
 					stack = stack[:len(stack)-1]
+				} else {
+					sk.add(i, st)
 				}
 				continue
 			case "direction":
@@ -101,6 +108,8 @@ func parseFlowchart(src string) (*graph, error) {
 							n.classes = append(n.classes, f[1])
 						}
 					}
+				} else {
+					sk.add(i, st)
 				}
 				continue
 			case "style":
@@ -111,11 +120,20 @@ func parseFlowchart(src string) (*graph, error) {
 				continue
 			case "linkStyle", "click", "accTitle", "accDescr", "accTitle:", "accDescr:", "callback", "interpolate":
 				continue
+			case "mermaid": // mermaid id["title"] { another diagram }
+				head, ok := strings.CutSuffix(rest, "{")
+				if end := blockEnd(lines, i); ok && end > i && parseChain(g, cur, strings.TrimSpace(head)) {
+					sk.add(i, st) // the node is drawn, the diagram inside isn't
+					embedded = end
+					continue
+				}
 			}
 			if edgeMeta(g, st) {
 				continue
 			}
-			parseChain(g, cur, st)
+			if !parseChain(g, cur, st) {
+				sk.add(i, st)
+			}
 		}
 	}
 	if g == nil {
@@ -136,6 +154,18 @@ func parseFlowchart(src string) (*graph, error) {
 		return nil, ErrEmpty
 	}
 	return g, nil
+}
+
+// blockEnd is the line that closes the braces opened on line i, or -1.
+func blockEnd(lines []string, i int) int {
+	depth := 0
+	for ; i < len(lines); i++ {
+		depth += strings.Count(lines[i], "{") - strings.Count(lines[i], "}")
+		if depth <= 0 {
+			return i
+		}
+	}
+	return -1
 }
 
 // splitStatements splits a line at semicolons outside quotes and brackets.
@@ -228,25 +258,26 @@ func greyish(c string) bool {
 	return max(r, g, b)-min(r, g, b) < 24
 }
 
-// parseChain reads "A[x] --> B & C -.-> D".
-func parseChain(g *graph, c *cluster, s string) {
+// parseChain reads "A[x] --> B & C -.-> D", and says whether it could read
+// all of it.
+func parseChain(g *graph, c *cluster, s string) bool {
 	p := &chainParser{g: g, c: c, s: s}
 	left := p.nodeGroup()
 	if len(left) == 0 {
-		return
+		return false
 	}
 	for {
 		p.space()
 		if p.done() {
-			return
+			return true
 		}
 		e, ok := p.edgeOp()
 		if !ok {
-			return
+			return false
 		}
 		right := p.nodeGroup()
 		if len(right) == 0 {
-			return
+			return false
 		}
 		for _, l := range left {
 			for _, r := range right {
@@ -334,14 +365,9 @@ func (p *chainParser) nodeRef() string {
 		return ""
 	}
 	n := p.g.node(id, p.c)
-	if strings.HasPrefix(p.rest(), "@{") {
-		end := strings.Index(p.rest(), "}")
-		if end > 0 {
-			p.shapeData(n, p.rest()[2:end])
-			p.i += end + 1
-		}
-	}
+	p.metadata(n)
 	p.shape(n)
+	p.metadata(n)
 	if strings.HasPrefix(p.rest(), ":::") {
 		p.i += 3
 		cs := p.i
@@ -420,6 +446,17 @@ func (p *chainParser) shape(n *node) {
 }
 
 // shapeData reads the newer A@{ shape: …, label: "…" } syntax.
+// metadata reads "@{ shape: cyl, label: "Queue" }", before or after a shape.
+func (p *chainParser) metadata(n *node) {
+	if !strings.HasPrefix(p.rest(), "@{") {
+		return
+	}
+	if end := strings.Index(p.rest(), "}"); end > 0 {
+		p.shapeData(n, p.rest()[2:end])
+		p.i += end + 1
+	}
+}
+
 func (p *chainParser) shapeData(n *node, data string) {
 	n.defined = true
 	for _, kv := range splitTopLevel(data, ',') {

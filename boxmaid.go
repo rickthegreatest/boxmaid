@@ -74,6 +74,15 @@ type Picture struct {
 	Title string
 	W, H  int
 	Cells [][]Cell
+	// Skipped lists the statements that were not drawn, in source order. It
+	// is empty when everything in the source was understood.
+	Skipped []Skipped
+}
+
+// Skipped is a statement that was not drawn, or only partly.
+type Skipped struct {
+	Line int    // line in the source, from 1
+	Text string // the statement as written, trimmed
 }
 
 // UnsupportedError is returned for kinds of diagram that aren't drawn.
@@ -90,8 +99,8 @@ var ErrEmpty = renderer.ErrEmpty
 var ErrInvalidUTF8 = renderer.ErrInvalidUTF8
 
 // Render parses and draws source. Fitting is best-effort: if no attempt
-// fits, the narrowest drawing is returned. Unknown statements within a
-// supported diagram may be skipped; success is not syntax validation.
+// fits, the narrowest drawing is returned. Statements that can't be drawn
+// are left out and listed in Picture.Skipped.
 func Render(src string, opt Options) (*Picture, error) {
 	p, err := renderer.Render(src, renderer.Options{Width: opt.Width, ASCII: opt.ASCII})
 	if err != nil {
@@ -114,6 +123,9 @@ func Render(src string, opt Options) (*Picture, error) {
 // canvas, avoiding an intermediate exported grid for each fitting attempt.
 func picture(p *renderer.Picture) *Picture {
 	out := &Picture{Kind: p.Kind, Title: p.Title, W: p.W, H: p.H}
+	for _, s := range p.Skipped {
+		out.Skipped = append(out.Skipped, Skipped{Line: s.Line, Text: s.Text})
+	}
 	if p.W == 0 || p.H == 0 {
 		return out
 	}
@@ -146,7 +158,8 @@ func Supported(src string) bool { return renderer.Supported(src) }
 // Kind returns the diagram header, or an empty string for empty source.
 func Kind(src string) string { return renderer.Kind(src) }
 
-// Clean removes front matter, directives, and whole-line Mermaid comments.
+// Clean removes front matter, directives, whole-line Mermaid comments, and
+// accDescr { … } blocks.
 // The second result is the title found in front matter.
 func Clean(src string) (body, title string) { return renderer.Clean(src) }
 

@@ -38,6 +38,7 @@ The Go implementation stays one cohesive internal package because graph parsers 
 | Responsibility | Go | Rust |
 |---|---|---|
 | Public API and named types | `boxmaid.go` | `rust/src/lib.rs` |
+| Statements that could not be drawn | `internal/renderer/skips.go` | `rust/src/skips.rs` |
 | Dispatch and source cleanup | `internal/renderer/renderer.go` | `rust/src/lib.rs` |
 | Graph nodes, edges, cluster membership | `internal/renderer/graph.go` | `rust/src/graph.rs` |
 | Graph layout, ranking, ordering, placement, routing | `internal/renderer/layout.go` | `rust/src/layout.rs` |
@@ -65,7 +66,7 @@ The layered layout operates along two axes: flow and cross-flow. Its explicit pa
 
 Nested clusters are laid out recursively and treated as blocks by their parent. Boundary ports connect internal and external routes. Node membership belongs in the graph model, not in the layout passes. `moveNode` / `move_node` updates both the node and its owning cluster.
 
-Width fitting tries label-wrap budgets and alternate directions. Graph fitting intentionally reparses for each attempt because parsing/layout state is mutable. Avoid reusing mutated state between attempts without making that ownership explicit. The first fitting attempt wins; otherwise the narrowest result is returned.
+Width fitting tries label-wrap budgets and alternate directions. The source is parsed once and laid out again for each attempt, so layout must not change the graph it is given. The first fitting attempt wins; otherwise the narrowest result is returned.
 
 ## Why is there no class hierarchy?
 
@@ -81,13 +82,14 @@ Neither Go nor Rust uses implementation inheritance. Reuse comes from graph/canv
 4. **Presentation separation.** The core does not require a terminal, browser, TUI framework, or network. CLI terminal discovery stays in adapters.
 5. **Explicit fitting limits.** A requested budget is not a guarantee; callers inspect dimensions or request strict CLI fitting.
 6. **Cross-language behavior.** Rendering changes land in both implementations and match shared fixtures. Browser-link compression may differ while decoding to equivalent state.
-7. **Tolerant parsing is visible in the contract.** Unknown statements may be skipped; header recognition is not syntax validation.
+7. **Tolerant parsing is visible in the contract.** A parser hands every statement it can't use to the `skips` collector (`skips.go`, `skips.rs`), which turns it into a source line in `Picture.Skipped`. Header recognition is not syntax validation.
 
 ## What tests protect those boundaries?
 
 - Unit/API tests check parsing, width fitting, Unicode, Markdown fence boundaries, and error behavior.
 - Shared `.mmd` fixtures and Unicode/ASCII goldens protect output geometry and parity.
-- CLI contract checks exercise status codes, flags, strict fitting, Markdown transformation, and multiple widths.
+- `testdata/skipped/` fixes which statements are reported as not understood, and on which line.
+- CLI contract checks exercise status codes, flags, JSON, strict fitting, Markdown transformation, and multiple widths.
 - Adapter tests check viewport bounds, option refresh, and Ratatui buffer rendering.
 - Artwork regeneration checks ensure README images still match current renderer geometry.
 

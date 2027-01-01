@@ -3,6 +3,7 @@
 
 use crate::canvas::Canvas;
 use crate::re::lazy_re;
+use crate::skips::Skips;
 use crate::text::width;
 use crate::width::truncate;
 use crate::{Drawn, Error, Options, Role};
@@ -16,10 +17,10 @@ struct Task {
     actors: String,
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let (mut title, mut section) = (String::new(), String::new());
     let mut tasks: Vec<Task> = vec![];
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         let (word, arg) = line.split_once(' ').unwrap_or((line, ""));
         match word {
@@ -39,6 +40,8 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
             let n: i64 = m[2].parse().unwrap_or(0);
             let actors = m.get(3).map_or("", |a| a.as_str()).trim().to_string();
             tasks.push(Task { name: m[1].to_string(), section: section.clone(), score: n.clamp(0, 5), actors });
+        } else {
+            sk.add(i, line);
         }
     }
     if tasks.is_empty() {

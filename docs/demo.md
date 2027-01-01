@@ -8,7 +8,7 @@ The runnable service-runbook example puts Boxmaid inside a real Bubble Tea appli
 
 ## How do I run it?
 
-Clone the repository and run the example from its root with Go 1.24+:
+Clone the repository and run the example from its root with Go 1.26+:
 
 ```sh
 git clone https://github.com/rickthegreatest/boxmaid.git
@@ -34,15 +34,16 @@ The application owns the selected source and viewport size. Boxmaid owns parsing
 diagram := tui.New(src)
 diagram.SetSize(width, height)
 diagram.SetSource(nextSource)       // e.g. when changing runbook sections
-diagram, cmd = diagram.Update(msg) // forward keys/mouse events
-view := diagram.View()
+cmd := diagram.Init()               // from your Init: picks dark or light styles
+diagram, cmd = diagram.Update(msg)  // forward every message
+view := tea.NewView(diagram.View())
 ```
 
-The containing app handles its own quit keys and calls `SetSize` when layout changes. The [example](../tui/examples/runbook/main.go) collapses its navigation sidebar below 76 columns and reserves space for its header/footer. This adapter targets Bubble Tea v1.
+The containing app handles its own quit keys and calls `SetSize` when layout changes. The [example](../tui/examples/runbook/main.go) collapses its navigation sidebar below 76 columns and reserves space for its header/footer. This adapter targets Bubble Tea v2.
 
 ## What does the Ratatui integration look like?
 
-The Rust crate provides a `Widget` implementation through its optional `ratatui` feature (Ratatui 0.29). This is an actual capture of the runnable Rust viewer displaying the same services diagram:
+The Rust crate provides a `Widget` implementation through its optional `ratatui` feature (Ratatui 0.30 or later). This is an actual capture of the runnable Rust viewer displaying the same services diagram:
 
 ![The Ratatui viewer renders Gateway, Client, API, Worker, and Orders with position and navigation help.](assets/ratatui.png)
 

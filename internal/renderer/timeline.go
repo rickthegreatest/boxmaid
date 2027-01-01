@@ -10,7 +10,7 @@ import "strings"
 //	2004 ─┼─ Facebook
 //	      │  Google
 
-func renderTimeline(_, rest string, opt Options) (*Picture, string, error) {
+func renderTimeline(_, rest string, opt Options, _ *skips) (*Picture, string, error) {
 	type period struct {
 		name, section string
 		events        []string

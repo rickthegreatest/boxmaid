@@ -40,6 +40,18 @@ def check(binaries):
                 compare(binaries, ["-w", str(width), "-color", "never", *mode, path])
                 count += 1
 
+    # One -json run covers every fixture, with a line for each and nothing on stderr.
+    paths = [p.relative_to(ROOT).as_posix() for d in ("cases", "skipped") for p in sorted((ROOT / "testdata" / d).glob("*.mmd"))]
+    for args in (["-json"], ["-json", "-strict", "-require-fit", "-w", "60"]):
+        status, out, err = compare(binaries, [*paths, *args])
+        reports = [json.loads(line) for line in out.splitlines()]
+        assert [r["input"] for r in reports] == paths and not err, (args, err)
+        assert all(r["ok"] == (r["error"] is None) for r in reports), args
+        assert status == (4 if "-strict" in args else 1), (args, status)
+    for source in (b"", b"zenuml\n", b"flowchart LR\n\xff", 'flowchart LR\nA["<&> \\ \t \x01 \x7f \u2028 界"] --> B\n"\\'.encode()):
+        out = compare(binaries, ["-json"], source)[1]
+        assert set(json.loads(out)) == {"input", "ok", "kind", "title", "width", "height", "fits", "skipped", "text", "error"}, out
+
     for theme in ("default", "mono", "dracula", "nord"):
         status, out, err = compare(binaries, ["-theme", theme, "-color", "always", "-w", "80"])
         assert status == 0 and b"\x1b[" in out and not err, (theme, status, out, err)
@@ -48,9 +60,9 @@ def check(binaries):
         (["-help"], 0), (["--help"], 0), (["-version"], 0), (["-list"], 0),
         (["-w", "-1"], 2), (["-w", "invalid"], 2), (["-w"], 2),
         (["-color", "sometimes"], 2), (["-theme", "missing"], 2),
-        (["-md", "-live"], 2), (["-md", "-require-fit"], 2),
+        (["-md", "-live"], 2), (["-md", "-require-fit"], 2), (["-md", "-json"], 2), (["-live", "-strict"], 2),
         (["-require-fit"], 2), (["-require-fit", "-w", "1"], 3),
-        (["-w", "1"], 0), (["-unknown"], 2),
+        (["-w", "1"], 0), (["-unknown"], 2), (["-", "-unknown"], 2), (["--", "-ascii"], 2),
     ]:
         for binary in binaries:
             status, out, err = invoke(binary, args)
@@ -58,8 +70,11 @@ def check(binaries):
             if expected in (2, 3):
                 assert not out and err, (binary, args, out, err)
 
-    for args in (["-version"], ["-list"], ["-require-fit", "-w", "1"], ["-ascii", "-w", "80"], ["--", "-"]):
+    for args in (["-version"], ["-list"], ["-help"], ["-", "-help"], ["-unknown"], ["-require-fit", "-w", "1"], ["-ascii", "-w", "80"], ["-", "-ascii"], ["--", "-"]):
         compare(binaries, args)
+
+    status, out, err = compare(binaries, ["-strict"], SOURCE + b"foo bar\n")
+    assert status == 4 and not out and b"-:3: not understood: foo bar" in err, (status, out, err)
 
     for source in [
         b"```mermaid\nflowchart LR\nA-->B\n```\n",
@@ -96,7 +111,7 @@ def check(binaries):
         state = json.loads(zlib.decompress(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))))
         assert state["code"] == SOURCE.decode(), state
 
-    print(f"Passed: {count} fixture/width/ASCII comparisons, themes, CLI contracts, Markdown, and browser-link round trips.")
+    print(f"Passed: {count} fixture/width/ASCII comparisons, JSON, themes, CLI contracts, Markdown, and browser-link round trips.")
 
 
 def main():

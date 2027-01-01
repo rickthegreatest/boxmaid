@@ -44,6 +44,7 @@ mod pie;
 mod re;
 mod requirement;
 mod sequence;
+mod skips;
 mod state;
 mod text;
 mod timeline;
@@ -54,6 +55,8 @@ mod width;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::LazyLock;
+
+use skips::Skips;
 
 pub use ansi::{Style, Theme};
 pub use live::live_url;
@@ -157,6 +160,18 @@ pub struct Picture {
     pub h: usize,
     /// The cells, row by row.
     pub cells: Vec<Vec<Cell>>,
+    /// The statements that were not drawn, in source order. Empty when
+    /// everything in the source was understood.
+    pub skipped: Vec<Skipped>,
+}
+
+/// A statement that was not drawn, or only partly.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Skipped {
+    /// Its line in the source, from 1.
+    pub line: usize,
+    /// The statement as written, trimmed.
+    pub text: String,
 }
 
 impl Picture {
@@ -204,7 +219,8 @@ impl std::error::Error for Error {}
 /// What a renderer gives back: the picture and a title found in the source.
 pub(crate) type Drawn = Result<(Picture, String), Error>;
 
-type Renderer = fn(body: &str, rest: &str, opt: &Options) -> Drawn;
+/// Draws one kind of diagram and reports what it leaves out to `sk`.
+type Renderer = fn(body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn;
 
 static KINDS: LazyLock<BTreeMap<&'static str, (&'static str, Renderer)>> = LazyLock::new(|| {
     let mut m: BTreeMap<&'static str, (&'static str, Renderer)> = BTreeMap::new();
@@ -238,19 +254,29 @@ static KINDS: LazyLock<BTreeMap<&'static str, (&'static str, Renderer)>> = LazyL
     m
 });
 
-/// Parses and draws a diagram.
+/// Parses and draws a diagram. Fitting is best-effort, and statements that
+/// can't be drawn are listed in [`Picture::skipped`].
 pub fn render(src: &str, opt: &Options) -> Result<Picture, Error> {
-    let (body, title) = clean(src);
-    let (header, rest) = detect(&body);
+    let (body, title, lines) = clean_lines(src);
+    let (body, lines) = join_labels(&body, &lines);
+    let (header, rest, at) = detect(&body);
     if header.is_empty() {
         return Err(Error::Empty);
     }
     let Some(&(name, draw)) = KINDS.get(header.as_str()) else {
         return Err(Error::Unsupported(header));
     };
-    let (mut p, t) = draw(&body, &rest, opt)?;
+    let mut sk = Skips::new(lines, at + 1, config_of(src));
+    let drawn = draw(&body, &rest, opt, &mut sk);
+    let skipped = sk.sorted();
+    if let (Err(Error::Empty), Some(s)) = (&drawn, skipped.first()) {
+        // The source has content; none of it could be drawn.
+        return Err(Error::Parse(format!("nothing to draw; line {} not understood: {}", s.line, s.text)));
+    }
+    let (mut p, t) = drawn?;
     p.kind = name.to_string();
     p.title = if title.is_empty() { t } else { title };
+    p.skipped = skipped;
     Ok(p)
 }
 
@@ -275,27 +301,111 @@ pub fn kind(src: &str) -> String {
 re::lazy_re!(FRONTMATTER, r"(?s)\A\s*---\s*\n(.*?)\n\s*---\s*\n");
 re::lazy_re!(DIRECTIVE, r"(?s)%%\{.*?\}%%");
 re::lazy_re!(FM_TITLE, r"(?m)^\s*title\s*:\s*(.+?)\s*$");
+re::lazy_re!(ACC_BLOCK, r"^accDescr\s*\{");
 
-/// Drops front matter, %%{init}%% directives and %% comments, and returns
-/// the front matter's title if it has one.
+/// Drops front matter, %%{init}%% directives, %% comments and
+/// accDescr { … } blocks, and returns the front matter's title if it has
+/// one.
 pub fn clean(src: &str) -> (String, String) {
+    let (body, title, _) = clean_lines(src);
+    (body, title)
+}
+
+/// [`clean`], with the source line, from 1, of each line of the body.
+fn clean_lines(src: &str) -> (String, String, Vec<usize>) {
     let mut s = src.replace("\r\n", "\n").replace('\t', "    ");
     let mut title = String::new();
+    let mut line = 1;
     if let Some(c) = FRONTMATTER.captures(&s) {
         if let Some(t) = FM_TITLE.captures(&c[1]) {
             title = t[1].trim_matches(|c| c == '"' || c == '\'').to_string();
         }
         let end = c.get(0).unwrap().end();
+        line += s[..end].matches('\n').count();
         s = s[end..].to_string();
     }
-    let s = DIRECTIVE.replace_all(&s, "");
-    let lines: Vec<&str> = s.split('\n').filter(|l| !l.trim().starts_with("%%")).collect();
-    (lines.join("\n"), title)
+    // A directive can span lines, and removing it joins what is around it.
+    let mut all = vec![(line, String::new())];
+    let keep = |s: &str, line: &mut usize, all: &mut Vec<(usize, String)>| {
+        for (i, part) in s.split('\n').enumerate() {
+            if i > 0 {
+                *line += 1;
+                all.push((*line, String::new()));
+            }
+            all.last_mut().unwrap().1.push_str(part);
+        }
+    };
+    let mut last = 0;
+    for m in DIRECTIVE.find_iter(&s) {
+        keep(&s[last..m.start()], &mut line, &mut all);
+        line += m.as_str().matches('\n').count();
+        let current = all.last_mut().unwrap();
+        if current.1.trim_matches(' ').is_empty() {
+            current.0 = line;
+        }
+        last = m.end();
+    }
+    keep(&s[last..], &mut line, &mut all);
+    let (mut lines, mut nos) = (vec![], vec![]);
+    let mut i = 0;
+    while i < all.len() {
+        let t = all[i].1.trim();
+        if ACC_BLOCK.is_match(t) {
+            if let Some(n) = all[i..].iter().position(|l| l.1.contains('}')) {
+                i += n + 1;
+                continue;
+            }
+        }
+        if !t.starts_with("%%") {
+            lines.push(all[i].1.as_str());
+            nos.push(all[i].0);
+        }
+        i += 1;
+    }
+    (lines.join("\n"), title, nos)
 }
 
-/// The diagram's header (its first word) and the text after the header
-/// line.
-pub(crate) fn detect(body: &str) -> (String, String) {
+/// The front matter and directives of a source, for the few settings that
+/// change what a diagram says.
+fn config_of(src: &str) -> String {
+    let src = src.replace("\r\n", "\n");
+    let front = FRONTMATTER.find(&src).map_or("", |m| m.as_str());
+    let directives: Vec<&str> = DIRECTIVE.find_iter(&src).map(|m| m.as_str()).collect();
+    format!("{front}{}", directives.join("\n"))
+}
+
+re::lazy_re!(LABEL_START, r#"[\[({|>]\s*"[^"]*$"#);
+re::lazy_re!(LABEL_END, r#"^[^"]*"\s*[\])}|]"#);
+
+/// Puts a quoted label that runs over several lines on one line, with <br>
+/// for its line breaks, since parsers read line by line. `nos` holds the
+/// source line of each line.
+fn join_labels(body: &str, nos: &[usize]) -> (String, Vec<usize>) {
+    let lines: Vec<&str> = body.split('\n').collect();
+    let (mut out, mut at) = (vec![], vec![]);
+    let mut i = 0;
+    while i < lines.len() {
+        let mut l = lines[i].to_string();
+        // A source of only front matter has no lines to number.
+        at.push(nos.get(i).copied().unwrap_or(0));
+        while l.matches('"').count() % 2 == 1 && LABEL_START.is_match(&l) {
+            let end = (i + 1..lines.len()).find(|&j| lines[j].contains('"'));
+            let Some(end) = end.filter(|&j| LABEL_END.is_match(lines[j])) else { break }; // a stray quote, not a label
+            for line in &lines[i + 1..=end] {
+                l += "<br>";
+                l += line.trim();
+            }
+            i = end;
+        }
+        out.push(l);
+        i += 1;
+    }
+    (out.join("\n"), at)
+}
+
+/// The diagram's header (its first word), the text after the header line,
+/// and that line's index.
+pub(crate) fn detect(body: &str) -> (String, String, usize) {
     let lines: Vec<&str> = body.split('\n').collect();
     for (i, l) in lines.iter().enumerate() {
         let t = l.trim();
@@ -305,7 +415,7 @@ pub(crate) fn detect(body: &str) -> (String, String) {
         let first = t.split_whitespace().next().unwrap_or("");
         let k = first.strip_suffix(';').unwrap_or(first);
         let k = k.strip_suffix(':').unwrap_or(k);
-        return (k.to_string(), lines[i + 1..].join("\n"));
+        return (k.to_string(), lines[i + 1..].join("\n"), i);
     }
-    (String::new(), String::new())
+    (String::new(), String::new(), 0)
 }

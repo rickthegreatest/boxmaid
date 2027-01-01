@@ -1,9 +1,9 @@
 //! A ratatui widget for pictures.
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style as TuiStyle};
-use ratatui::widgets::Widget;
+use ratatui_core::buffer::Buffer;
+use ratatui_core::layout::Rect;
+use ratatui_core::style::{Color, Modifier, Style as TuiStyle};
+use ratatui_core::widgets::Widget;
 
 use crate::{Picture, Theme};
 

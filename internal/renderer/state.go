@@ -15,10 +15,11 @@ var (
 	stStereo     = regexp.MustCompile(`^state\s+(\S+?)\s+<<(\w+)>>\s*$`)
 	stComposite  = regexp.MustCompile(`^state\s+(\S+?)\s*\{\s*$`)
 	stDesc       = regexp.MustCompile(`^([\w.-]+)\s*:\s*(.+)$`)
+	stEmbedded   = regexp.MustCompile(`^mermaid\s+([\w.-]+)\s*(?:\["([^"]*)"\])?\s*\{$`)
 	stNote       = regexp.MustCompile(`(?i)^note\s+(left|right)\s+of\s+(\S+?)\s*(?::\s*(.*))?$`)
 )
 
-func parseState(src string) (*graph, error) {
+func parseState(src string, sk *skips) (*graph, error) {
 	g := newGraph("TB")
 	stack := []*cluster{g.root}
 	notes := 0
@@ -46,7 +47,12 @@ func parseState(src string) (*graph, error) {
 		n.shape, n.defined, n.label = sh, true, []string{""}
 		return key
 	}
-	for _, raw := range strings.Split(src, "\n") {
+	lines := strings.Split(src, "\n")
+	embedded := -1 // last line of a diagram embedded in a state
+	for i, raw := range lines {
+		if i <= embedded {
+			continue
+		}
 		line := strings.TrimSpace(raw)
 		cur := stack[len(stack)-1]
 		if noteOpen != nil {
@@ -57,6 +63,21 @@ func parseState(src string) (*graph, error) {
 			noteOpen.label = append(noteOpen.label, line)
 			continue
 		}
+		if m := stEmbedded.FindStringSubmatch(line); m != nil {
+			if end := blockEnd(lines, i); end > i {
+				n := state(m[1], cur)
+				if m[2] != "" {
+					n.label = label(m[2])
+				}
+				sk.add(i, line) // the state is drawn, the diagram inside isn't
+				embedded = end
+				continue
+			}
+		}
+		// Unlike in other diagrams, a comment may follow a statement.
+		if k := strings.Index(line, "%%"); k >= 0 {
+			line = strings.TrimSpace(line[:k])
+		}
 		switch {
 		case line == "" || line == "--" || strings.HasPrefix(line, "hide ") || strings.HasPrefix(line, "scale ") ||
 			strings.HasPrefix(line, "classDef ") || strings.HasPrefix(line, "class ") || strings.HasPrefix(line, "accTitle") || strings.HasPrefix(line, "accDescr"):
@@ -64,6 +85,8 @@ func parseState(src string) (*graph, error) {
 		case line == "}":
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		case strings.HasPrefix(line, "direction "):
@@ -92,6 +115,8 @@ func parseState(src string) (*graph, error) {
 				n.shape, n.label = shapeRhombus, []string{""}
 			case "fork", "join":
 				n.shape, n.label = shapeBar, []string{""}
+			default:
+				sk.add(i, line)
 			}
 			continue
 		}
@@ -139,7 +164,9 @@ func parseState(src string) (*graph, error) {
 		}
 		if !strings.ContainsAny(line, " \t") {
 			state(line, cur)
+			continue
 		}
+		sk.add(i, line)
 	}
 	// A composite state named by a transition is the frame, not a node.
 	g.finish()

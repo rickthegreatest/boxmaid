@@ -114,9 +114,9 @@ func (p *seqParser) touch(a, b int) {
 	}
 }
 
-func parseSequence(src string) (*seqParser, error) {
+func parseSequence(src string, sk *skips) (*seqParser, error) {
 	p := &seqParser{byID: map[string]*seqParticipant{}}
-	for _, raw := range strings.Split(src, "\n") {
+	for i, raw := range strings.Split(src, "\n") {
 		line := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), ";"))
 		if line == "" {
 			continue
@@ -131,7 +131,7 @@ func parseSequence(src string) (*seqParser, error) {
 			p.title = rest
 			continue
 		case "autonumber":
-			p.auto = true
+			p.auto = rest != "off"
 			continue
 		case "link", "links", "acctitle", "accdescr", "acctitle:", "accdescr:", "destroy":
 			continue
@@ -146,6 +146,8 @@ func parseSequence(src string) (*seqParser, error) {
 					q.label = label(m[3])
 				}
 				p.events = append(p.events, &seqEvent{kind: evCreate, who: q.idx})
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		case "activate", "deactivate":
@@ -172,6 +174,8 @@ func parseSequence(src string) (*seqParser, error) {
 		case "else", "and", "option":
 			if len(p.stack) > 0 {
 				p.events = append(p.events, &seqEvent{kind: evElse, block: p.stack[len(p.stack)-1], label: []string{word, strings.Join(label(rest), " ")}})
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		case "end":
@@ -180,6 +184,8 @@ func parseSequence(src string) (*seqParser, error) {
 				p.stack = p.stack[:len(p.stack)-1]
 			} else if p.group != nil {
 				p.group = nil
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		}
@@ -245,6 +251,7 @@ func parseSequence(src string) (*seqParser, error) {
 			p.touch(min(from.idx, to.idx), hi)
 			continue
 		}
+		sk.add(i, line)
 	}
 	if len(p.parts) == 0 {
 		return nil, ErrEmpty
@@ -297,8 +304,8 @@ func isColorName(s string) bool {
 
 // renderSequence parses and draws a sequence diagram, wrapping message
 // labels tighter until it fits.
-func renderSequence(src string, opt Options) (*Picture, string, error) {
-	p, err := parseSequence(src)
+func renderSequence(src string, opt Options, sk *skips) (*Picture, string, error) {
+	p, err := parseSequence(src, sk)
 	if err != nil {
 		return nil, "", err
 	}

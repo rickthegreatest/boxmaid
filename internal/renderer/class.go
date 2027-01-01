@@ -13,13 +13,14 @@ import (
 
 var (
 	classRel = regexp.MustCompile(`^(\S+?)\s*(?:"([^"]*)")?\s*` +
-		`(<\|--|<\|\.\.|\*--|\*\.\.|o--|o\.\.|<--|<\.\.|--\|>|\.\.\|>|--\*|\.\.\*|--o|\.\.o|-->|\.\.>|--|\.\.|\(\)--|--\(\))` +
+		`(<\||\*|\bo|<|\(\))?(--|\.\.)(\|>|\*|o\b|>|\(\))?` +
 		`\s*(?:"([^"]*)")?\s*(\S+?)\s*(?::\s*(.*))?$`)
-	classDecl   = regexp.MustCompile(`^class\s+([^\s{~\[:]+)(~[^~]+~)?(?:\["([^"]*)"\])?(?::::\S+)?\s*(\{)?\s*(\})?$`)
+	classDecl   = regexp.MustCompile(`^class\s+([^\s{~\[:]+)(~[^~]+~)?(?:\["([^"]*)"\])?(?::::\S+)?(?:\s*<<\s*([^>]+?)\s*>>)?\s*(\{)?\s*(\})?$`)
 	classMember = regexp.MustCompile(`^([^\s:]+)\s*:\s*(.+)$`)
 	classAnnot  = regexp.MustCompile(`^<<\s*([^>]+?)\s*>>\s*(\S+)?$`)
 	classNote   = regexp.MustCompile(`^note\s+(?:for\s+(\S+)\s+)?"(.*)"$`)
 	generic     = regexp.MustCompile(`~([^~]+)~`)
+	classQuoted = regexp.MustCompile("`([^`]+)`")
 )
 
 type classInfo struct {
@@ -27,15 +28,24 @@ type classInfo struct {
 	annotations    []string
 }
 
-func parseClass(_, rest string) (*graph, string, error) {
+func parseClass(_, rest string, sk *skips) (*graph, string, error) {
 	g := newGraph("TB")
 	stack := []*cluster{g.root}
 	info := map[string]*classInfo{}
 	notes := 0
+	// A name in backquotes may hold spaces and symbols. It is replaced by a
+	// placeholder while its line is parsed.
+	var quoted []string
+	unquote := func(s string) string {
+		for i, name := range quoted {
+			s = strings.ReplaceAll(s, "\x01"+itoa(i)+"\x01", name)
+		}
+		return s
+	}
 	class := func(id string, c *cluster) (*node, *classInfo) {
 		id = strings.TrimSpace(id)
-		disp := generic.ReplaceAllString(id, "<$1>")
-		id = generic.ReplaceAllString(id, "")
+		disp := unquote(generic.ReplaceAllString(id, "<$1>"))
+		id = unquote(generic.ReplaceAllString(id, ""))
 		n := g.node(id, c)
 		if !n.defined {
 			n.defined = true
@@ -47,7 +57,7 @@ func parseClass(_, rest string) (*graph, string, error) {
 		return n, info[id]
 	}
 	var open *classInfo // inside "class X {"
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		if line == "" {
 			continue
@@ -65,17 +75,24 @@ func parseClass(_, rest string) (*graph, string, error) {
 			addMember(open, line)
 			continue
 		}
+		quoted = nil
+		line = classQuoted.ReplaceAllStringFunc(line, func(s string) string {
+			quoted = append(quoted, s[1:len(s)-1])
+			return "\x01" + itoa(len(quoted)-1) + "\x01"
+		})
 		switch {
 		case strings.HasPrefix(line, "direction "):
 			g.dir = dirOf(strings.TrimSpace(strings.TrimPrefix(line, "direction ")))
 			continue
 		case strings.HasPrefix(line, "namespace "):
-			name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "namespace "), "{"))
+			name := unquote(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "namespace "), "{")))
 			stack = append(stack, g.addCluster(name, name, cur))
 			continue
 		case line == "}":
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
+			} else {
+				sk.add(i, line)
 			}
 			continue
 		case strings.HasPrefix(line, "classDef ") || strings.HasPrefix(line, "cssClass ") || strings.HasPrefix(line, "style ") ||
@@ -86,9 +103,12 @@ func parseClass(_, rest string) (*graph, string, error) {
 		if m := classDecl.FindStringSubmatch(line); m != nil {
 			n, ci := class(m[1]+m[2], cur)
 			if m[3] != "" {
-				n.label = []string{m[3]}
+				n.label = []string{unquote(m[3])}
 			}
-			if m[4] == "{" && m[5] == "" {
+			if m[4] != "" {
+				ci.annotations = append(ci.annotations, m[4])
+			}
+			if m[5] == "{" && m[6] == "" {
 				open = ci
 			}
 			continue
@@ -102,38 +122,36 @@ func parseClass(_, rest string) (*graph, string, error) {
 			notes++
 			id := "\x00note" + itoa(notes)
 			n := g.node(id, cur)
-			n.shape, n.dashed, n.defined, n.label = shapeNote, true, true, label(m[2])
+			n.shape, n.dashed, n.defined, n.label = shapeNote, true, true, label(unquote(m[2]))
 			if m[1] != "" {
-				class(m[1], cur)
-				g.edges = append(g.edges, &edge{from: id, to: m[1], style: lineDotted})
+				to, _ := class(m[1], cur)
+				g.edges = append(g.edges, &edge{from: id, to: to.id, style: lineDotted})
 			}
 			continue
 		}
 		if m := classRel.FindStringSubmatch(line); m != nil {
-			class(m[1], cur)
-			class(m[5], cur)
-			e := &edge{from: generic.ReplaceAllString(m[1], ""), to: generic.ReplaceAllString(m[5], ""),
-				fromLabel: m[2], toLabel: m[4]}
-			op := m[3]
-			if strings.Contains(op, "..") {
+			from, _ := class(m[1], cur)
+			to, _ := class(m[7], cur)
+			e := &edge{from: from.id, to: to.id, fromLabel: m[2], toLabel: m[6], tail: classHead(m[3]), head: classHead(m[5])}
+			if m[4] == ".." {
 				e.style = lineDotted
 			}
-			e.tail = classHead(op[:2])
-			e.head = classHead(op[len(op)-2:])
-			if m[6] != "" {
-				e.label = label(m[6])
+			if m[8] != "" {
+				e.label = label(unquote(m[8]))
 			}
 			g.edges = append(g.edges, e)
 			continue
 		}
 		if m := classMember.FindStringSubmatch(line); m != nil {
 			_, ci := class(m[1], cur)
-			addMember(ci, m[2])
+			addMember(ci, unquote(m[2]))
 			continue
 		}
 		if !strings.ContainsAny(line, " \t") {
 			class(line, cur)
+			continue
 		}
+		sk.add(i, raw)
 	}
 	for id, ci := range info {
 		n := g.nodes[id]
@@ -172,17 +190,14 @@ func classHead(tok string) head {
 	switch tok {
 	case "<|", "|>":
 		return headTriangle
-	case "*-", "-*":
+	case "*":
 		return headDiamond
-	case "o-", "-o", "o.", ".o":
+	case "o":
 		return headDiamondOpen
-	case "<-", "<.", "->", ".>":
+	case "<", ">":
 		return headArrow
 	case "()":
 		return headCircle
-	}
-	if strings.HasSuffix(tok, "*") || strings.HasPrefix(tok, "*") {
-		return headDiamond
 	}
 	return headNone
 }

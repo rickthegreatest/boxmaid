@@ -7,44 +7,68 @@
 
 use std::collections::HashMap;
 
+use crate::flowchart::subgraph_head;
 use crate::graph::{dir_of, Edge, Graph, LineStyle, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{label, pad_right, width};
 use crate::{Drawn, Error, Options};
 
-lazy_re!(ER_REL, r#"^("[^"]+"|[\w\-.]+)\s*(\|o|\|\||\}o|\}\||o\||o\{|\|\{)(--|\.\.)(o\||\|\||o\{|\|\{|\|o|\}o|\}\|)\s*("[^"]+"|[\w\-.]+)\s*:\s*(.*)$"#);
-lazy_re!(ER_ENTITY, r#"^("[^"]+"|[\w\-.]+)(?:\[("?)([^\]]*?)("?)\])?\s*(\{)?\s*$"#);
+/// A cardinality written in words.
+macro_rules! er_word {
+    () => {
+        r"zero or one|one or zero|zero or more|zero or many|many\(0\)|0\+|one or more|one or many|many\(1\)|1\+|only one|1"
+    };
+}
+
+// Each entity may carry a style class, as in CAR:::hot.
+lazy_re!(
+    ER_REL,
+    r#"^("[^"]+"|[\w\-.]+)(?::::[\w\-,]+)?\s*(\|o|\|\||\}o|\}\||o\||o\{|\|\{)(--|\.\.)(o\||\|\||o\{|\|\{|\|o|\}o|\}\|)\s*("[^"]+"|[\w\-.]+?)(?::::[\w\-,]+)?\s*:\s*(.*)$"#
+);
+lazy_re!(
+    ER_WORDS,
+    concat!(
+        r#"^("[^"]+"|[\w\-.]+)(?::::[\w\-,]+)?\s+("#,
+        er_word!(),
+        r")\s*(--|\.\.|\s(?:optionally\s+)?to\s)\s*(",
+        er_word!(),
+        r#")\s+("[^"]+"|[\w\-.]+?)(?::::[\w\-,]+)?\s*:\s*(.*)$"#
+    )
+);
+lazy_re!(ER_ENTITY, r#"^("[^"]+"|[\w\-.]+)(?:\[("?)([^\]]*?)("?)\])?(?::::[\w\-,]+)?\s*(\{)?\s*$"#);
 lazy_re!(ER_ATTR, r#"^(\S+)\s+(\S+)(?:\s+((?:PK|FK|UK)(?:\s*,\s*(?:PK|FK|UK))*))?(?:\s+"([^"]*)")?\s*$"#);
 
 fn cardinality(tok: &str) -> String {
     match tok {
-        "||" => "1",
-        "|o" | "o|" => "0..1",
-        "}o" | "o{" => "0..*",
-        "}|" | "|{" => "1..*",
+        "||" | "only one" | "1" => "1",
+        "|o" | "o|" | "zero or one" | "one or zero" => "0..1",
+        "}o" | "o{" | "zero or more" | "zero or many" | "many(0)" | "0+" => "0..*",
+        "}|" | "|{" | "one or more" | "one or many" | "many(1)" | "1+" => "1..*",
         _ => "",
     }
     .to_string()
 }
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let g = parse_er(rest)?;
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let g = parse_er(rest, sk)?;
     Ok((fit_graph(&g, opt), String::new()))
 }
 
-fn entity(g: &mut Graph, id: &str) -> String {
+fn entity(g: &mut Graph, id: &str, c: usize) -> String {
     let id = id.trim_matches('"');
-    let n = g.node(id, ROOT);
+    let n = g.node(id, c);
     n.defined = true;
     n.id.clone()
 }
 
-fn parse_er(rest: &str) -> Result<Graph, Error> {
+fn parse_er(rest: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut g = Graph::new("TB");
     let mut attrs: HashMap<String, Vec<[String; 4]>> = HashMap::new();
     let mut open = String::new();
-    for raw in rest.split('\n') {
+    let mut stack = vec![ROOT];
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
@@ -57,18 +81,34 @@ fn parse_er(rest: &str) -> Result<Graph, Error> {
             if let Some(m) = ER_ATTR.captures(line) {
                 let row = [m[1].to_string(), m[2].to_string(), group(&m, 3).replace(' ', ""), group(&m, 4).to_string()];
                 attrs.entry(open.clone()).or_default().push(row);
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
+        let cur = *stack.last().unwrap();
         if let Some(d) = line.strip_prefix("direction ") {
-            g.dir = dir_of(d.trim());
+            if cur == ROOT {
+                g.dir = dir_of(d.trim());
+            } else {
+                g.cl[cur].dir = dir_of(d.trim());
+            }
             continue;
         }
-        if let Some(m) = ER_REL.captures(line) {
-            let from = entity(&mut g, &m[1]);
-            let to = entity(&mut g, &m[5]);
+        if let Some(head) = line.strip_prefix("subgraph ") {
+            let (id, title) = subgraph_head(head);
+            stack.push(g.add_cluster(&id, &title, cur));
+            continue;
+        }
+        if line == "end" && stack.len() > 1 {
+            stack.pop();
+            continue;
+        }
+        if let Some(m) = ER_REL.captures(line).or_else(|| ER_WORDS.captures(line)) {
+            let from = entity(&mut g, &m[1], cur);
+            let to = entity(&mut g, &m[5], cur);
             let mut e = Edge { from, to, from_label: cardinality(&m[2]), to_label: cardinality(&m[4]), ..Default::default() };
-            if &m[3] == ".." {
+            if &m[3] == ".." || m[3].contains("optionally") {
                 e.style = LineStyle::Dotted;
             }
             e.label = label(m[6].trim_matches('"'));
@@ -76,13 +116,18 @@ fn parse_er(rest: &str) -> Result<Graph, Error> {
             continue;
         }
         if let Some(m) = ER_ENTITY.captures(line) {
-            let id = entity(&mut g, &m[1]);
+            let id = entity(&mut g, &m[1], cur);
             if !group(&m, 3).is_empty() {
                 g.nodes.get_mut(&id).unwrap().label = vec![m[3].to_string()];
             }
             if group(&m, 5) == "{" {
                 open = id;
             }
+            continue;
+        }
+        // "class A b" is styling, like classDef.
+        if !line.starts_with("class ") {
+            sk.add(i, line);
         }
     }
     for (id, rows) in &attrs {

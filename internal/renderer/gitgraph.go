@@ -31,11 +31,14 @@ type gitBranch struct {
 	seen  int // creation order
 }
 
-var gitOpt = regexp.MustCompile(`(\w+)\s*:\s*("[^"]*"|\S+)`)
+var (
+	gitOpt  = regexp.MustCompile(`(\w+)\s*:\s*("[^"]*"|\S+)`)
+	gitMain = regexp.MustCompile(`mainBranchName["']?\s*:\s*["']?([^"'\s,}]+)`)
+)
 
 var gitColors = []string{"#4f9cff", "#3ddc84", "#ffb547", "#d58cff", "#ff6b6b", "#4fd6d6", "#ff8fc7", "#a3e635"}
 
-func renderGitGraph(body, rest string, opt Options) (*Picture, string, error) {
+func renderGitGraph(body, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	dir := "LR"
 	if h := strings.Fields(strings.SplitN(strings.TrimSpace(body), "\n", 2)[0]); len(h) > 1 {
 		switch strings.TrimSuffix(h[1], ":") {
@@ -45,8 +48,12 @@ func renderGitGraph(body, rest string, opt Options) (*Picture, string, error) {
 			dir = "BT"
 		}
 	}
-	branches := []*gitBranch{{name: "main", head: -1, first: -1}}
-	byName := map[string]int{"main": 0}
+	trunk := "main"
+	if m := gitMain.FindStringSubmatch(sk.config); m != nil {
+		trunk = m[1]
+	}
+	branches := []*gitBranch{{name: trunk, head: -1, first: -1}}
+	byName := map[string]int{trunk: 0}
 	cur := 0
 	var commits []*gitCommit
 	opts := func(s string) map[string]string {
@@ -68,7 +75,7 @@ func renderGitGraph(body, rest string, opt Options) (*Picture, string, error) {
 			b.first = b.head
 		}
 	}
-	for _, raw := range strings.Split(rest, "\n") {
+	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
 		word, args, _ := strings.Cut(line, " ")
 		o := opts(args)
@@ -76,8 +83,9 @@ func renderGitGraph(body, rest string, opt Options) (*Picture, string, error) {
 		case "commit":
 			add(&gitCommit{id: o["id"], tag: o["tag"], kind: strings.ToUpper(o["type"])})
 		case "branch":
-			name := strings.Fields(args + " ")[0]
+			name := firstField(args)
 			if _, ok := byName[name]; ok || name == "" {
+				sk.add(i, line)
 				continue
 			}
 			order := len(branches)
@@ -88,22 +96,27 @@ func renderGitGraph(body, rest string, opt Options) (*Picture, string, error) {
 			byName[name] = len(branches) - 1
 			cur = len(branches) - 1
 		case "checkout", "switch":
-			if i, ok := byName[strings.TrimSpace(args)]; ok {
-				cur = i
+			if b, ok := byName[strings.TrimSpace(args)]; ok {
+				cur = b
+			} else {
+				sk.add(i, line)
 			}
 		case "merge":
-			name := strings.Fields(args + " ")[0]
-			i, ok := byName[name]
-			if !ok || branches[i].head < 0 {
+			name := firstField(args)
+			b, ok := byName[name]
+			if !ok || branches[b].head < 0 {
+				sk.add(i, line)
 				continue
 			}
-			add(&gitCommit{id: o["id"], tag: o["tag"], kind: strings.ToUpper(o["type"]), merge: true, parents: []int{branches[i].head}})
+			add(&gitCommit{id: o["id"], tag: o["tag"], kind: strings.ToUpper(o["type"]), merge: true, parents: []int{branches[b].head}})
 		case "cherry-pick":
 			c := &gitCommit{tag: o["tag"], cherry: true}
 			if o["id"] != "" {
 				c.tag = strings.TrimSpace(c.tag + " ← " + o["id"])
 			}
 			add(c)
+		default:
+			sk.add(i, line)
 		}
 	}
 	if len(commits) == 0 {
@@ -261,4 +274,12 @@ func (p *Picture) flipVertical() {
 			}
 		}
 	}
+}
+
+// firstField is the first word of s, or "".
+func firstField(s string) string {
+	if f := strings.Fields(s); len(f) > 0 {
+		return f[0]
+	}
+	return ""
 }

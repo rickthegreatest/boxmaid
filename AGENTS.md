@@ -1,47 +1,48 @@
-# How should an agent work on Boxmaid?
+# Boxmaid
 
-Boxmaid renders a documented subset of Mermaid to terminal text. This repository contains a dependency-free Go core/CLI, a separate Go Bubble Tea module (`tui/`), and a Rust crate/CLI with optional Ratatui support (`rust/`).
+Boxmaid draws Mermaid diagrams as terminal text. The same renderer exists twice, in Go (repository root) and in Rust (`rust/`), and both print identical output. `tui/` is a separate Go module for Bubble Tea.
 
-## What should I read first?
+Using Boxmaid rather than changing it? Read [docs/agents.md](docs/agents.md) instead.
 
-- `README.md`: public behavior, commands, installation, and limitations.
-- `docs/architecture.md`: implementation boundaries and invariants.
-- `docs/syntax.md`: exact syntax coverage; unsupported statements can be skipped.
-- `docs/agents.md`: integration recipes and error handling.
-- `CONTRIBUTING.md`: verification commands and cross-language rules.
-
-## Which architectural rules matter?
-
-- Prefer composition and concrete types. Go and Rust have no class inheritance; do not introduce inheritance-like frameworks for reuse.
-- Keep the Go root focused on its named public types/entry points (`boxmaid.go`), styles (`style.go`), and public contract tests. Parsers, layout, canvas, and their private tests live in `internal/renderer/`.
-- Preserve public Go type identities and method sets. Replacing a named public type with an alias to an internal type is an API change; check compatibility when moving implementation code.
-- Graph-family parsers produce the shared graph model. Keep layout/routing out of parsers and terminal/framework dependencies out of the core.
-- Reuse the canvas, label normalization, width/grapheme handling, dates, and numeric/entity helpers. Never truncate display labels by byte offsets.
-- Keep graph membership consistent through `moveNode` / `move_node`.
-- Preserve deterministic declaration order. Map iteration must not affect rendered output.
-- Keep Go and Rust rendering changes together. Both must match shared goldens; `LiveURL` compression bytes are the documented exception.
-- Fitting is best-effort. Never silently claim a width guarantee or complete Mermaid validation.
-- Preserve user changes; do not commit, tag, push, or publish unless requested.
-
-## How do I verify a change?
-
-Run from the repository root:
+## Check a change
 
 ```sh
-go vet ./... ./tui/...
-go test -race ./... ./tui/...
-cargo fmt --manifest-path rust/Cargo.toml --check
-cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --manifest-path rust/Cargo.toml --all-features
-go run ./internal/artwork -check
+scripts/check.sh
 ```
 
-`go.work` resolves the unreleased core locally. Do not put a local `replace` in `tui/go.mod`; consumers need the real versioned dependency.
+It runs what CI runs on one platform (formatting, lint, tests, artwork, Go/Rust parity) in parallel, and prints output only for checks that fail. CI adds Linux, macOS, Windows and the minimum language versions: Go 1.22 for the core, Go 1.26 for `tui/`, Rust 1.88.
 
-For intended drawing changes, add a minimal `.mmd` fixture under `testdata/cases/`, run `go test -run Golden -update`, inspect every changed golden, and implement the matching Rust change. Run CLI parity using `scripts/check-parity.py` as described in `CONTRIBUTING.md`.
+For one area while working: `go test ./internal/renderer/`, or `cargo test --manifest-path rust/Cargo.toml --all-features sequence`.
 
-For README artwork changes, edit `docs/examples/` or `internal/artwork/`, regenerate with `go run ./internal/artwork`, and inspect the images. Do not hand-edit generated SVGs.
+## Find the code
 
-## What should a final summary say?
+Each diagram type has one file per language with the same name: `internal/renderer/gantt.go` and `rust/src/gantt.rs`. They correspond almost line by line, so the finished side is the best guide for the other. [docs/architecture.md](docs/architecture.md) maps the shared parts: graph model, layout, canvas, text widths.
 
-Describe concrete changes, checks actually run, and any checks blocked by the environment. Do not claim exhaustive audits, full Mermaid compliance, or release publication without evidence.
+| To change | Edit |
+|---|---|
+| How a diagram is parsed or drawn | both language files, then the fixtures below |
+| The CLI | `cmd/boxmaid/main.go` and `rust/src/bin/boxmaid.rs`; cover it in `scripts/check-parity.py` |
+| The public API | `boxmaid.go`, `style.go` and `rust/src/lib.rs` |
+| Supported syntax | the code, plus `docs/syntax.md` |
+| README images | `docs/examples/` or `internal/artwork/`, then `go run ./internal/artwork` |
+
+## Fixtures
+
+Go writes the expected files and both languages test against them:
+
+- `testdata/cases/*.mmd` are drawn into `testdata/golden/`.
+- `testdata/skipped/*.mmd` hold statements Boxmaid can't draw; the `.txt` beside each lists what must be reported, with line numbers.
+
+After an intended change, run `go test -run Golden -update .` and read the diff of every file it touched. The update accepts whatever the code now draws, so that reading is the actual test.
+
+## What has to stay true
+
+- **Go and Rust change together.** Users switch between them expecting the same text. Only the compressed bytes of a mermaid.live URL may differ.
+- **Nothing is dropped silently.** A statement a parser can't use goes to `sk.add`, with its line index, so callers can tell a partial drawing from a complete one. Styling and accessibility statements are the exception; `presentational` in `skips.go` and `skips.rs` lists them.
+- **Output is deterministic.** Draw in source order. Go map iteration order is random and must not reach the output.
+- **Text is measured in terminal cells.** Use the helpers in `width.go` and `width.rs`; bytes and runes give wrong widths for CJK and emoji.
+- **The Go core has no dependencies**, and the Rust core only `regex`. Anything for a terminal or UI framework belongs in `tui/`, the `ratatui` feature or the CLI.
+- **Public Go types are declared in the root package**, not aliased from `internal/`, because replacing a named type with an alias breaks callers.
+- **`tui/go.mod` names a released core version** without a local `replace`, since users build it outside this workspace. `go.work` handles local development.
+
+Commits, tags, pushes and releases happen when the maintainer asks for them. [docs/releasing.md](docs/releasing.md) has the release steps.

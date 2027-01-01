@@ -5,21 +5,23 @@
 use crate::graph::{Edge, Graph, Head, Shape, ROOT};
 use crate::layout::fit_graph;
 use crate::re::lazy_re;
+use crate::skips::{Reference, Skips};
 use crate::text::{label, split_top_level};
 use crate::{Drawn, Error, Options};
 
 lazy_re!(C4_CALL, r"^(\w+)\s*\((.*)\)\s*(\{)?\s*$");
 
-pub(crate) fn render(_body: &str, rest: &str, opt: &Options) -> Drawn {
-    let (g, title) = parse_c4(rest)?;
+pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    let (g, title) = parse_c4(rest, sk)?;
     Ok((fit_graph(&g, opt), title))
 }
 
-fn parse_c4(src: &str) -> Result<(Graph, String), Error> {
+fn parse_c4(src: &str, sk: &mut Skips) -> Result<(Graph, String), Error> {
     let mut g = Graph::new("TB");
     let mut stack = vec![ROOT];
     let mut title = String::new();
-    for raw in src.split('\n') {
+    let mut refs: Vec<Reference> = vec![];
+    for (i, raw) in src.split('\n').enumerate() {
         let line = raw.trim();
         let cur = *stack.last().unwrap();
         if line.is_empty() {
@@ -28,6 +30,8 @@ fn parse_c4(src: &str) -> Result<(Graph, String), Error> {
         if line == "}" {
             if stack.len() > 1 {
                 stack.pop();
+            } else {
+                sk.add(i, line);
             }
             continue;
         }
@@ -35,7 +39,10 @@ fn parse_c4(src: &str) -> Result<(Graph, String), Error> {
             title = t.trim().to_string();
             continue;
         }
-        let Some(m) = C4_CALL.captures(line) else { continue };
+        let Some(m) = C4_CALL.captures(line) else {
+            sk.add(i, line);
+            continue;
+        };
         let func = &m[1];
         let args = c4_args(&m[2]);
         let arg = |i: usize| args.get(i).cloned().unwrap_or_default();
@@ -62,6 +69,7 @@ fn parse_c4(src: &str) -> Result<(Graph, String), Error> {
             if !t.is_empty() {
                 e.label.push(format!("[{t}]"));
             }
+            refs.push(Reference { i, text: line.to_string(), from: e.from.clone(), to: e.to.clone() });
             g.edges.push(e);
         } else if lower.starts_with("update") || lower.starts_with("addelementtag") || lower.starts_with("addreltag") {
         } else {
@@ -103,6 +111,7 @@ fn parse_c4(src: &str) -> Result<(Graph, String), Error> {
         }
     }
     g.finish();
+    sk.dangling(&g, &refs);
     if g.nodes.is_empty() {
         return Err(Error::Empty);
     }

@@ -1,15 +1,18 @@
 //! Pie charts, drawn as horizontal bars, largest first.
 
 use crate::canvas::Canvas;
+use crate::charts::parse_f64;
 use crate::entities::format_number;
 use crate::re::lazy_re;
+use crate::skips::Skips;
 use crate::text::width;
 use crate::width::truncate;
 use crate::{Drawn, Error, Options, Role};
 
 lazy_re!(PIE_SLICE, r#"^"([^"]*)"\s*:\s*([0-9.]+)\s*$"#);
 
-pub(crate) fn render(body: &str, _rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render(body: &str, _rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
+    sk.offset = 0; // it reads the header line too
     let mut slices: Vec<(String, f64)> = vec![];
     let mut title = String::new();
     let mut show_data = false;
@@ -27,12 +30,12 @@ pub(crate) fn render(body: &str, _rest: &str, opt: &Options) -> Drawn {
             continue;
         }
         if let Some(m) = PIE_SLICE.captures(line) {
-            if let Ok(v) = m[2].parse::<f64>() {
-                if v > 0.0 && v.is_finite() {
-                    slices.push((m[1].to_string(), v));
-                }
+            if let Some(v) = parse_f64(&m[2]).filter(|&v| v > 0.0) {
+                slices.push((m[1].to_string(), v));
+                continue;
             }
         }
+        sk.add(i, line);
     }
     if slices.is_empty() {
         return Err(Error::Empty);

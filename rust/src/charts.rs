@@ -6,6 +6,7 @@ use crate::canvas::{Canvas, LineStyle};
 use crate::entities::format_number;
 use crate::gitgraph::GIT_COLORS;
 use crate::re::{group, lazy_re};
+use crate::skips::Skips;
 use crate::text::{max_width, split_top_level, width};
 use crate::width::truncate;
 use crate::{Drawn, Error, Options, Picture, Role};
@@ -13,11 +14,18 @@ use crate::{Drawn, Error, Options, Picture, Role};
 lazy_re!(QUAD_POINT, r"^(.+?)\s*:\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]");
 lazy_re!(AXIS_RANGE, r#"^(?:"([^"]*)"|(\S+(?:\s+\S+)*?))?\s*(-?[\d.]+)\s*-->\s*(-?[\d.]+)\s*$"#);
 lazy_re!(AXIS_LIST, r#"^(?:"([^"]*)"|([^\[]*?))?\s*\[(.*)\]\s*$"#);
+lazy_re!(DECIMAL, r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$");
+lazy_re!(XY_VALUE, r#"^(\S+)\s*"([^"]*)"$"#);
 lazy_re!(SERIES_RE, r#"^(bar|line)\s*(?:"[^"]*"\s*)?\[(.*)\]\s*$"#);
 
 /// Like Go's strconv.ParseFloat: the number, or an error when it isn't one.
-pub(crate) fn parse_f64(s: &str) -> Result<f64, std::num::ParseFloatError> {
-    s.parse::<f64>()
+/// Reads a finite decimal number: not "inf", "nan", hexadecimal or one too
+/// large to draw.
+pub(crate) fn parse_f64(s: &str) -> Option<f64> {
+    if !DECIMAL.is_match(s) {
+        return None;
+    }
+    s.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 /// Truncates to w columns; nothing for w < 0, like Go's truncate.
@@ -35,7 +43,7 @@ fn clamp01(v: f64) -> f64 {
 
 /// Draws a quadrant chart: a box split in four with each quadrant's
 /// label, the points where they fall, and the axes' ends.
-pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     struct Point {
         name: String,
         x: f64,
@@ -45,7 +53,7 @@ pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options) -> Drawn {
     let (mut x_axis, mut y_axis) = ([String::new(), String::new()], [String::new(), String::new()]);
     let mut quads: HashMap<i64, String> = HashMap::new();
     let mut points: Vec<Point> = vec![];
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         let (word, arg) = line.split_once(' ').unwrap_or((line, ""));
         let arg = arg.trim();
@@ -61,11 +69,17 @@ pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options) -> Drawn {
                 y_axis = ends;
             }
         } else if let Some(n) = word.strip_prefix("quadrant-") {
-            quads.insert(n.parse().unwrap_or(0), arg.to_string());
+            let n = n.parse().unwrap_or(0);
+            quads.insert(n, arg.to_string());
+            if !(1..=4).contains(&n) {
+                sk.add(i, line);
+            }
         } else if let Some(m) = QUAD_POINT.captures(line) {
             let x = parse_f64(&m[2]).unwrap_or(0.0);
             let y = parse_f64(&m[3]).unwrap_or(0.0);
             points.push(Point { name: m[1].trim_matches('"').to_string(), x: clamp01(x), y: clamp01(y) });
+        } else {
+            sk.add(i, line);
         }
     }
     if points.is_empty() && quads.is_empty() {
@@ -123,18 +137,20 @@ pub(crate) fn render_quadrant(_body: &str, rest: &str, opt: &Options) -> Drawn {
 struct Series {
     bar: bool,
     vals: Vec<f64>,
+    /// "" where a value has none.
+    labels: Vec<String>,
 }
 
 /// Draws bar and line series over categories or a numeric x axis;
 /// "xychart-beta horizontal" lays the bars sideways.
-pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
+pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let horizontal = body.trim().split('\n').next().unwrap_or("").contains("horizontal");
     let (mut title, mut x_title, mut y_title) = (String::new(), String::new(), String::new());
     let mut cats: Vec<String> = vec![];
     let (mut y_min, mut y_max) = (0f64, 0f64);
     let mut y_range = false;
     let mut all: Vec<Series> = vec![];
-    for raw in rest.split('\n') {
+    for (i, raw) in rest.split('\n').enumerate() {
         let line = raw.trim();
         let (word, arg) = line.split_once(' ').unwrap_or((line, ""));
         let arg = arg.trim();
@@ -148,6 +164,8 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
                     }
                 } else if let Some(m) = AXIS_RANGE.captures(arg) {
                     x_title = format!("{}{}", group(&m, 1), group(&m, 2)).trim().to_string();
+                } else {
+                    sk.add(i, line);
                 }
             }
             "y-axis" => {
@@ -161,14 +179,29 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
                 }
             }
             _ => {
+                let mut bad = false;
                 if let Some(m) = SERIES_RE.captures(line) {
-                    let mut s = Series { bar: &m[1] == "bar", vals: vec![] };
-                    for v in m[2].split(',') {
-                        if let Ok(f) = parse_f64(v.trim()) {
+                    let mut s = Series { bar: &m[1] == "bar", vals: vec![], labels: vec![] };
+                    for v in split_top_level(&m[2], ',') {
+                        let (mut v, mut lbl) = (v.trim(), "");
+                        if let Some(m) = XY_VALUE.captures(v) {
+                            (v, lbl) = (m.get(1).unwrap().as_str(), m.get(2).unwrap().as_str());
+                        }
+                        if let Some(f) = parse_f64(v) {
                             s.vals.push(f);
+                            s.labels.push(lbl.to_string());
+                        } else {
+                            bad = true;
                         }
                     }
-                    all.push(s);
+                    if !bad {
+                        all.push(s); // else the rest would be misplaced
+                    }
+                } else {
+                    bad = true;
+                }
+                if bad {
+                    sk.add(i, line);
                 }
             }
         }
@@ -200,7 +233,8 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
     const H: i64 = 12;
     let top = if y_title.is_empty() { 0 } else { 1 };
     let n_bars = all.iter().filter(|s| s.bar).count() as i64;
-    let mut col_w = 4.max((n_bars * 2).max(max_width(&cats) + 1));
+    let label_w = all.iter().map(|s| max_width(&s.labels)).max().unwrap_or(0);
+    let mut col_w = 4.max((n_bars * 2).max(max_width(&cats).max(label_w) + 1));
     if opt.width > 0 {
         col_w = 2.max(col_w.min((opt.width as i64 - 10) / n));
     }
@@ -227,6 +261,14 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
         if opt.ascii { [" ", "#", "#", "#", "#", "#", "#", "#", "#"] } else { [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] };
     // In rows, fractional.
     let height = |v: f64| clamp01((v - y_min) / (y_max - y_min)) * H as f64;
+    // A value's label goes above its point or bar, or below at the very top.
+    let value_label = |cv: &mut Canvas, s: &Series, i: usize, y: i64| {
+        let t = trunc(&s.labels[i], col_w - 1);
+        if !t.is_empty() {
+            let y = if y - 1 < top { y + 1 } else { y - 1 };
+            cv.text(x0 + i as i64 * col_w + (col_w - width(&t)) / 2, y, &t, Role::EdgeLabel, "", false);
+        }
+    };
     for (bi, s) in all.iter().filter(|s| s.bar).enumerate() {
         let bi = bi as i64;
         let bar_w = 1.max((col_w - 1) / 1.max(n_bars));
@@ -240,6 +282,7 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
                 units -= part;
                 row += 1;
             }
+            value_label(&mut cv, s, i, top + H - 1.max(height(v).ceil() as i64));
         }
     }
     for (li, s) in all.iter().enumerate() {
@@ -255,6 +298,10 @@ pub(crate) fn render_xychart(body: &str, rest: &str, opt: &Options) -> Drawn {
             }
             cv.text(x, y, "●", Role::Accent, GIT_COLORS[(li + 3) % GIT_COLORS.len()], true); // on top of the bars
             prev = (x, y);
+        }
+        for (i, &v) in s.vals.iter().enumerate() {
+            // over the dots
+            value_label(&mut cv, s, i, top + H - 1 - (height(v) * (H - 1) as f64 / H as f64 + 0.5) as i64);
         }
     }
     for (i, c) in cats.iter().enumerate() {
@@ -289,6 +336,7 @@ fn xy_horizontal(cats: &[String], all: &[Series], x_title: &str, y_title: &str, 
         w = 10.max(60.min(opt.width as i64 - name_w - 12));
     }
     let n_bars = all.iter().filter(|s| s.bar).count() as i64;
+    let label_w = all.iter().map(|s| max_width(&s.labels)).max().unwrap_or(0);
     let k = 1.max(n_bars);
     let gap = if k > 1 { 1 } else { 0 };
     let top = if x_title.is_empty() { 0 } else { 1 };
@@ -296,7 +344,7 @@ fn xy_horizontal(cats: &[String], all: &[Series], x_title: &str, y_title: &str, 
     if !y_title.is_empty() {
         rows += 1;
     }
-    let mut cv = Canvas::new(name_w + w + 14, rows, opt.ascii);
+    let mut cv = Canvas::new(name_w + w + 14 + label_w, rows, opt.ascii);
     if !x_title.is_empty() {
         cv.text(0, 0, x_title, Role::Muted, "", false);
     }
@@ -316,7 +364,7 @@ fn xy_horizontal(cats: &[String], all: &[Series], x_title: &str, y_title: &str, 
                 format!("{}{}", "█".repeat((units / 8) as usize), eighths[(units % 8) as usize])
             };
             cv.text(name_w + 2, y, &bar, Role::Bar, GIT_COLORS[bi % GIT_COLORS.len()], false);
-            cv.text(name_w + 3 + width(&bar), y, &format_number(v), Role::Muted, "", false);
+            cv.text(name_w + 3 + width(&bar), y, format!("{} {}", format_number(v), s.labels[i]).trim(), Role::Muted, "", false);
         }
     }
     for (li, s) in all.iter().enumerate() {
@@ -332,6 +380,13 @@ fn xy_horizontal(cats: &[String], all: &[Series], x_title: &str, y_title: &str, 
             }
             cv.text(x, y, "●", Role::Accent, GIT_COLORS[(li + 3) % GIT_COLORS.len()], true);
             prev = (x, y);
+        }
+        for (i, &v) in s.vals.iter().enumerate().take(cats.len()) {
+            // over the dots
+            if !s.labels[i].is_empty() {
+                let x = name_w + 4 + (w - 1).min((frac(v) * (w - 1) as f64 + 0.5) as i64);
+                cv.text(x, block(i as i64) + (k - 1) / 2, &s.labels[i], Role::EdgeLabel, "", false);
+            }
         }
     }
     if !y_title.is_empty() {

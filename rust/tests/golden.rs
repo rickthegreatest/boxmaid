@@ -12,6 +12,13 @@ fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata")
 }
 
+fn mmd_files(dir: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> =
+        fs::read_dir(testdata().join(dir)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "mmd")).collect();
+    files.sort();
+    files
+}
+
 /// What a golden file holds for one rendering.
 fn golden_text(src: &str, opt: &Options) -> String {
     match render(src, opt) {
@@ -34,12 +41,7 @@ fn first_difference(got: &str, want: &str) -> String {
 
 #[test]
 fn golden() {
-    let mut cases: Vec<PathBuf> = fs::read_dir(testdata().join("cases"))
-        .expect("testdata/cases")
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "mmd"))
-        .collect();
-    cases.sort();
+    let cases = mmd_files("cases");
     assert!(!cases.is_empty(), "no cases");
     let mut failures = vec![];
     for c in &cases {
@@ -59,6 +61,34 @@ fn golden() {
     }
     if !failures.is_empty() {
         panic!("{} of {} renderings differ:\n\n{}", failures.len(), cases.len() * 2, failures.join("\n\n"));
+    }
+}
+
+/// Every ../testdata/skipped/*.mmd must report exactly the statements in the
+/// .txt beside it, one "LINE<tab>STATEMENT" each.
+#[test]
+fn skipped() {
+    let mut count = 0;
+    for path in mmd_files("skipped") {
+        let src = fs::read_to_string(&path).unwrap();
+        let got = match render(&src, &Options { width: 100, ascii: false }) {
+            Ok(p) => p.skipped.iter().map(|s| format!("{}\t{}\n", s.line, s.text)).collect(),
+            Err(e) => format!("error: {e}\n"),
+        };
+        let want = fs::read_to_string(path.with_extension("txt")).expect("run go test -run Golden -update");
+        assert_eq!(got, want, "{}", path.display());
+        count += 1;
+    }
+    assert!(count > 0, "no cases");
+}
+
+/// The golden cases use supported syntax only, so nothing may be reported.
+#[test]
+fn cases_are_understood() {
+    for path in mmd_files("cases") {
+        if let Ok(p) = render(&fs::read_to_string(&path).unwrap(), &Options::default()) {
+            assert!(p.skipped.is_empty(), "{}: {:?}", path.display(), p.skipped);
+        }
     }
 }
 

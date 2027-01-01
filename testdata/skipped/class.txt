@@ -1,0 +1,2 @@
+3	Animal <|--|> Zebra and more
+4	}
