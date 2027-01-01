@@ -42,7 +42,7 @@ The containing app handles its own quit keys and calls `SetSize` when layout cha
 
 ## What does the Ratatui integration look like?
 
-The Rust crate provides a `Widget` implementation through its optional `ratatui` feature (Ratatui 0.29). This is an actual capture of the runnable Rust viewer displaying the same services diagram:
+The Rust crate provides a `Widget` implementation through its optional `ratatui` feature (Ratatui 0.30 or later). This is an actual capture of the runnable Rust viewer displaying the same services diagram:
 
 ![The Ratatui viewer renders Gateway, Client, API, Worker, and Orders with position and navigation help.](assets/ratatui.png)
 

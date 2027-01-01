@@ -6,7 +6,7 @@ rust-version = "1.88"
 license = "MIT"
 description = "Mermaid diagrams for the terminal: flowcharts, sequence, class, state, ER, gantt and more, drawn with box characters"
 repository = "https://github.com/rickthegreatest/boxmaid"
-homepage = "https://github.com/rickthegreatest/boxmaid"
+homepage = "https://rickthegreatest.github.io/boxmaid/"
 documentation = "https://docs.rs/boxmaid"
 readme = "README.md"
 keywords = ["mermaid", "diagram", "terminal", "tui", "ascii"]
@@ -15,12 +15,13 @@ exclude = ["tests/"]
 
 [dependencies]
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
-ratatui = { version = "0.29", optional = true, default-features = false }
+ratatui-core = { version = "0.1", optional = true, default-features = false }
 
 [features]
 default = []
-# A ratatui widget for diagrams.
-ratatui = ["dep:ratatui"]
+# A ratatui widget for diagrams. It needs only ratatui-core, so it works with
+# every ratatui release built on that version.
+ratatui = ["dep:ratatui-core"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -35,4 +36,4 @@ required-features = ["ratatui"]
 
 [dev-dependencies]
 # The viewer example runs in a real terminal.
-ratatui = { version = "0.29", features = ["crossterm"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
