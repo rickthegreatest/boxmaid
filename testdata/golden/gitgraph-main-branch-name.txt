@@ -1,0 +1,7 @@
+kind: gitgraph
+title: 
+
+trunk   ●───────◉
+        │       │
+        │       │
+dev     ╰───●───╯

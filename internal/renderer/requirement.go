@@ -160,6 +160,7 @@ func parseArchitecture(_, rest string, sk *skips) (*graph, string, error) {
 			}
 			g.edges = append(g.edges, e)
 			refs = append(refs, reference{i, line, e.from, e.to})
+		case strings.HasPrefix(line, "align "): // a layout hint
 		default:
 			sk.add(i, line)
 		}

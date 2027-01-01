@@ -21,7 +21,8 @@ type ganttTask struct {
 	startSpec    string
 	endSpec      string
 	resolved     bool
-	line         int // index of its source line
+	vert         bool // a vertical line instead of a row
+	line         int  // index of its source line
 	text         string
 }
 
@@ -42,9 +43,10 @@ func parseGanttDate(s, format string) (int64, bool) {
 	return 0, false
 }
 
-// addDuration adds a Mermaid duration ("3d", "1w", "12h") to t, skipping
-// weekends for day-based durations when asked.
-func addDuration(t int64, spec string, skipWeekends bool) (int64, bool) {
+// addDuration adds a Mermaid duration ("3d", "1w", "12h") to t. Day-based
+// durations skip the two days from weekend on (0 is Sunday), unless it is
+// negative.
+func addDuration(t int64, spec string, weekend int64) (int64, bool) {
 	m := ganttDur.FindStringSubmatch(strings.TrimSpace(spec))
 	if m == nil {
 		return t, false
@@ -69,14 +71,14 @@ func addDuration(t int64, spec string, skipWeekends bool) (int64, bool) {
 	case "y":
 		return addMonths(t, 12*int64(v)), true
 	}
-	if skipWeekends && (m[2] == "d" || m[2] == "w") {
+	if weekend >= 0 && (m[2] == "d" || m[2] == "w") {
 		days := int64(v)
 		if m[2] == "w" {
 			days *= 5
 		}
 		for days > 0 {
 			t += msDay
-			if wd := weekday(t); wd != 0 && wd != 6 {
+			if wd := weekday(t); wd != weekend && wd != (weekend+1)%7 {
 				days--
 			}
 		}
@@ -88,7 +90,7 @@ func addDuration(t int64, spec string, skipWeekends bool) (int64, bool) {
 func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
 	layout := "YYYY-MM-DD"
 	title, section := "", ""
-	skipWeekends := false
+	skipWeekends, weekend := false, int64(6)
 	var tasks []*ganttTask
 	for i, raw := range strings.Split(rest, "\n") {
 		line := strings.TrimSpace(raw)
@@ -108,6 +110,16 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 			continue
 		case "excludes":
 			skipWeekends = strings.Contains(strings.ToLower(arg), "weekend")
+			continue
+		case "weekend":
+			switch strings.ToLower(arg) {
+			case "friday":
+				weekend = 5
+			case "saturday":
+				weekend = 6
+			default:
+				sk.add(i, line)
+			}
 			continue
 		case "axisFormat", "tickInterval", "todayMarker", "includes", "weekday", "inclusiveEndDates", "topAxis",
 			"accTitle", "accTitle:", "accDescr", "accDescr:", "click", "displayMode":
@@ -129,6 +141,8 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 				t.active = true
 			case "crit":
 				t.crit = true
+			case "vert":
+				t.vert = true
 			case "milestone":
 				t.mile = true
 			case "":
@@ -151,6 +165,9 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 	if len(tasks) == 0 {
 		return nil, title, ErrEmpty
 	}
+	if !skipWeekends {
+		weekend = -1
+	}
 	byID := map[string]*ganttTask{}
 	for _, t := range tasks {
 		if t.id != "" {
@@ -163,7 +180,7 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 		var prev *ganttTask
 		for _, t := range tasks {
 			if !t.resolved {
-				resolveTask(t, prev, byID, layout, skipWeekends)
+				resolveTask(t, prev, byID, layout, weekend)
 			}
 			prev = t
 		}
@@ -196,7 +213,9 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 	}
 	nameW := 8
 	for _, t := range tasks {
-		nameW = max(nameW, min(28, width(t.name)))
+		if !t.vert {
+			nameW = max(nameW, min(28, width(t.name)))
+		}
 	}
 	chartW := max(20, W-nameW-3)
 	span := hi - lo
@@ -205,11 +224,11 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 	sections := 0
 	last := "\x00"
 	for _, t := range tasks {
-		if t.section != last {
+		rows++
+		if !t.vert && t.section != last {
 			sections++
 			last = t.section
 		}
-		rows++
 	}
 	cv := newCanvas(nameW+3+chartW, rows+sections+1, opt.ASCII)
 	x0 := nameW + 3
@@ -238,6 +257,9 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 	y := 2
 	last = "\x00"
 	for _, t := range tasks {
+		if t.vert {
+			continue
+		}
 		if t.section != last {
 			last = t.section
 			if t.section != "" {
@@ -269,10 +291,25 @@ func renderGantt(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 		}
 		y++
 	}
+	// Vertical markers run behind the bars, each to its name below them.
+	for _, t := range tasks {
+		if !t.vert || !t.resolved {
+			continue
+		}
+		x := x0 + col(t.start+(t.end-t.start)/2)
+		for r := 2; r < y; r++ {
+			if c := cv.at(x, r); c != nil && c.text == "" && c.glyph == "" {
+				cv.glyphAt(x, r, "│", RoleAccent, "")
+			}
+		}
+		name := truncate(t.name, chartW)
+		cv.text(max(x0, min(x-width(name)/2, x0+chartW-width(name))), y, name, RoleAccent, "", false)
+		y++
+	}
 	return cv.picture(), title, nil
 }
 
-func resolveTask(t, prev *ganttTask, byID map[string]*ganttTask, layout string, skip bool) {
+func resolveTask(t, prev *ganttTask, byID map[string]*ganttTask, layout string, weekend int64) {
 	// Start: a date, "after a b" (the latest end), or right after the
 	// previous task.
 	var start int64
@@ -300,15 +337,18 @@ func resolveTask(t, prev *ganttTask, byID map[string]*ganttTask, layout string, 
 			return
 		}
 	}
-	// End: a date, a duration, or "until a" (that task's start).
+	// End: a date, a duration, or "until a b" (the earliest start).
 	end := start
 	if m := ganttUntil.FindStringSubmatch(t.endSpec); m != nil {
-		o, ok := byID[strings.TrimSpace(m[1])]
-		if !ok || !o.resolved {
-			return
+		end = 1 << 62
+		for _, id := range strings.Fields(m[1]) {
+			o, ok := byID[id]
+			if !ok || !o.resolved {
+				return
+			}
+			end = min(end, o.start)
 		}
-		end = o.start
-	} else if e, ok := addDuration(start, t.endSpec, skip); ok {
+	} else if e, ok := addDuration(start, t.endSpec, weekend); ok {
 		end = e
 	} else if d, ok := parseGanttDate(t.endSpec, layout); ok {
 		end = d

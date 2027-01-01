@@ -1,0 +1,2 @@
+3	mermaid auth["Auth handshake"] {
+8	mermaid never["Not closed"] {

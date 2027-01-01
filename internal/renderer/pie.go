@@ -2,10 +2,8 @@ package renderer
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -34,8 +32,7 @@ func renderPie(src string, opt Options, sk *skips) (*Picture, string, error) {
 			continue
 		}
 		if m := pieSlice.FindStringSubmatch(line); m != nil {
-			v, err := strconv.ParseFloat(m[2], 64)
-			if err == nil && v > 0 && !math.IsInf(v, 0) {
+			if v, ok := parseNumber(m[2]); ok && v > 0 {
 				slices = append(slices, slice{m[1], v})
 				continue
 			}

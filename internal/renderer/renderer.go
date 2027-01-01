@@ -192,6 +192,7 @@ func Render(src string, opt Options) (*Picture, error) {
 		return nil, ErrInvalidUTF8
 	}
 	body, title, lines := clean(src)
+	body, lines = joinLabels(body, lines)
 	header, rest, at := detect(body)
 	if header == "" {
 		return nil, ErrEmpty
@@ -200,7 +201,7 @@ func Render(src string, opt Options) (*Picture, error) {
 	if !ok {
 		return nil, &UnsupportedError{header}
 	}
-	sk := &skips{lines: lines, offset: at + 1}
+	sk := &skips{lines: lines, offset: at + 1, config: configOf(src)}
 	p, t, err := k.draw(body, rest, opt, sk)
 	skipped := sk.sorted()
 	if err == ErrEmpty && len(skipped) > 0 {
@@ -306,6 +307,44 @@ func clean(src string) (body, title string, nos []int) {
 		nos = append(nos, at[i])
 	}
 	return strings.Join(lines, "\n"), title, nos
+}
+
+// configOf is the front matter and directives of a source, for the few
+// settings that change what a diagram says.
+func configOf(src string) string {
+	src = strings.ReplaceAll(src, "\r\n", "\n")
+	return frontmatter.FindString(src) + strings.Join(directive.FindAllString(src, -1), "\n")
+}
+
+var (
+	labelStart = regexp.MustCompile(`[\[({|>]\s*"[^"]*$`)
+	labelEnd   = regexp.MustCompile(`^[^"]*"\s*[\])}|]`)
+)
+
+// joinLabels puts a quoted label that runs over several lines on one line,
+// with <br> for its line breaks, since parsers read line by line. nos holds
+// the source line of each line.
+func joinLabels(body string, nos []int) (string, []int) {
+	lines := strings.Split(body, "\n")
+	var out []string
+	var at []int
+	for i := 0; i < len(lines); i++ {
+		l, no := lines[i], nos[i]
+		for strings.Count(l, `"`)%2 == 1 && labelStart.MatchString(l) {
+			end := i + 1
+			for end < len(lines) && !strings.Contains(lines[end], `"`) {
+				end++
+			}
+			if end == len(lines) || !labelEnd.MatchString(lines[end]) {
+				break // a stray quote, not a label
+			}
+			for ; i < end; i++ {
+				l += "<br>" + strings.TrimSpace(lines[i+1])
+			}
+		}
+		out, at = append(out, l), append(at, no)
+	}
+	return strings.Join(out, "\n"), at
 }
 
 // closingBrace is the first line from i on with a "}", or -1.

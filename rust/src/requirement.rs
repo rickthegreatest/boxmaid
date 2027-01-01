@@ -194,7 +194,8 @@ fn parse_architecture(rest: &str, sk: &mut Skips) -> Result<Graph, Error> {
             }
             refs.push(Reference { i, text: line.to_string(), from: e.from.clone(), to: e.to.clone() });
             g.edges.push(e);
-        } else {
+        } else if !line.starts_with("align ") {
+            // align is a layout hint
             sk.add(i, line);
         }
     }

@@ -30,7 +30,7 @@ pub(crate) fn render_sankey(_body: &str, rest: &str, opt: &Options, sk: &mut Ski
             continue;
         }
         let cols = split_csv(line);
-        let Some(v) = cols.get(2).and_then(|v| parse_f64(v.trim()).ok()) else {
+        let Some(v) = cols.get(2).and_then(|v| parse_f64(v.trim())) else {
             sk.add(i, line);
             continue;
         };
@@ -144,6 +144,7 @@ struct Item {
 pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
     let (mut axes, mut curves): (Vec<Item>, Vec<Item>) = (vec![], vec![]);
     let mut values: Vec<Vec<f64>> = vec![];
+    let mut curve_lines = vec![];
     let mut title = String::new();
     let mut max_v = 0f64;
     for (n, raw) in rest.split('\n').enumerate() {
@@ -160,7 +161,15 @@ pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options, sk: &mut Skip
             }
         } else if line.starts_with("max ") {
             max_v = parse_f64(line["max".len()..].trim()).unwrap_or(0.0);
-        } else if let Some(m) = RADAR_CURVE.captures(line) {
+        } else if RADAR_CURVE.is_match(line) {
+            curve_lines.push((n, line));
+        } else if !matches!(line.split(' ').next(), Some("min" | "ticks" | "graticule" | "showLegend")) {
+            sk.add(n, line);
+        }
+    }
+    // Axes may follow the curves that use them.
+    for (n, line) in curve_lines {
+        if let Some(m) = RADAR_CURVE.captures(line) {
             curves.push(Item { id: m[1].to_string(), name: or_str(group(&m, 2), &m[1]) });
             let mut vals = vec![0f64; axes.len()];
             let mut used = true; // every value found its axis
@@ -169,7 +178,7 @@ pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options, sk: &mut Skip
                 let mut ok = false;
                 let mut set = |j: usize, s: &str| {
                     let f = parse_f64(s);
-                    ok = f.is_ok();
+                    ok = f.is_some();
                     vals[j] = f.unwrap_or(0.0);
                 };
                 if let Some((k, val)) = v.split_once(':') {
@@ -188,8 +197,6 @@ pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options, sk: &mut Skip
             if !used {
                 sk.add(n, line);
             }
-        } else if !matches!(line.split(' ').next(), Some("min" | "ticks" | "graticule" | "showLegend")) {
-            sk.add(n, line);
         }
     }
     if axes.is_empty() || curves.is_empty() {
@@ -215,8 +222,7 @@ pub(crate) fn render_radar(_body: &str, rest: &str, opt: &Options, sk: &mut Skip
         cv.text(0, y, &a.name, Role::NodeText, "", true);
         for (ci, c) in curves.iter().enumerate() {
             let col = GIT_COLORS[ci % GIT_COLORS.len()];
-            // A curve read before some axes has no value for them.
-            let v = values[ci].get(ai).copied().unwrap_or(0.0);
+            let v = values[ci][ai];
             let n = (0f64.max(1f64.min(v / max_v)) * bar_w as f64 + 0.5) as i64;
             cv.text(axis_w + 2, y, &pad_right(&c.name, curve_w), Role::Muted, col, false);
             let bar = if opt.ascii { "#" } else { "█" }.repeat(n as usize);
@@ -266,7 +272,7 @@ pub(crate) fn render_treemap(_body: &str, rest: &str, opt: &Options, sk: &mut Sk
         let mut n = TNode { name: name.trim().trim_matches('"').to_string(), value: 0.0, indent, children: vec![] };
         if has_val {
             let v = parse_f64(val.trim());
-            if v.is_err() && !TREEMAP_CLASS.is_match(val) {
+            if v.is_none() && !TREEMAP_CLASS.is_match(val) {
                 sk.add(i, t);
             }
             n.value = v.unwrap_or(0.0);

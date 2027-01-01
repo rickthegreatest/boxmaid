@@ -2,6 +2,7 @@
 //! boxes, [*] a dot (start) or ringed dot (end) per scope, composite states
 //! frames, `<<choice>>` a decision and `<<fork>>`/`<<join>>` bars.
 
+use crate::flowchart::block_end;
 use crate::graph::{dir_of, Edge, Graph, Head, LineStyle, Node, Shape, ROOT};
 use crate::layout::fit_graph;
 use crate::re::{group, lazy_re};
@@ -14,6 +15,7 @@ lazy_re!(ST_ALIAS, r#"^state\s+"([^"]*)"\s+as\s+(\S+?)\s*(\{)?\s*$"#);
 lazy_re!(ST_STEREO, r"^state\s+(\S+?)\s+<<(\w+)>>\s*$");
 lazy_re!(ST_COMPOSITE, r"^state\s+(\S+?)\s*\{\s*$");
 lazy_re!(ST_DESC, r"^([\w.-]+)\s*:\s*(.+)$");
+lazy_re!(ST_EMBEDDED, r#"^mermaid\s+([\w.-]+)\s*(?:\["([^"]*)"\])?\s*\{$"#);
 lazy_re!(ST_NOTE, r"(?i)^note\s+(left|right)\s+of\s+(\S+?)\s*(?::\s*(.*))?$");
 
 pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> Drawn {
@@ -50,8 +52,13 @@ pub(crate) fn parse_state(src: &str, sk: &mut Skips) -> Result<Graph, Error> {
     let mut stack = vec![ROOT];
     let mut notes = 0u32;
     let mut note_open: Option<String> = None;
-    for (i, raw) in src.split('\n').enumerate() {
-        let line = raw.trim();
+    let lines: Vec<&str> = src.split('\n').collect();
+    let mut next = 0; // first line after a diagram embedded in a state
+    for (i, raw) in lines.iter().enumerate() {
+        if i < next {
+            continue;
+        }
+        let mut line = raw.trim();
         let cur = *stack.last().unwrap();
         if let Some(id) = &note_open {
             if line.eq_ignore_ascii_case("end note") {
@@ -60,6 +67,21 @@ pub(crate) fn parse_state(src: &str, sk: &mut Skips) -> Result<Graph, Error> {
             }
             g.nodes.get_mut(id).unwrap().label.push(line.to_string());
             continue;
+        }
+        if let (Some(m), Some(end)) = (ST_EMBEDDED.captures(line), block_end(&lines, i)) {
+            if end > i {
+                let n = state(&mut g, &m[1], cur);
+                if !group(&m, 2).is_empty() {
+                    n.label = label(&m[2]);
+                }
+                sk.add(i, line); // the state is drawn, the diagram inside isn't
+                next = end + 1;
+                continue;
+            }
+        }
+        // Unlike in other diagrams, a comment may follow a statement.
+        if let Some((statement, _)) = line.split_once("%%") {
+            line = statement.trim();
         }
         if line.is_empty()
             || line == "--"

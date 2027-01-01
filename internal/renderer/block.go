@@ -8,7 +8,8 @@ import (
 
 // Block diagrams put blocks on the grid their source describes: "columns
 // 3", blocks that span columns ("a:2"), empty space, and nested blocks
-// with columns of their own. Edges run through the gaps between rows, each
+// with columns of their own. A block arrow is its label beside arrowheads,
+// without a box. Edges run through the gaps between rows, each
 // on its own track.
 
 type blockItem struct {
@@ -17,6 +18,7 @@ type blockItem struct {
 	span     int
 	space    bool
 	shape    shape
+	arrow    bool       // text without a box: id<["text"]>(right)
 	children *blockGrid // a nested block
 	// placed
 	x, y, w, h int
@@ -29,8 +31,9 @@ type blockGrid struct {
 }
 
 var (
-	blockTok  = regexp.MustCompile(`^([\w-]+)(?:(\(\(|\(\[|\[\(|\[\[|\{\{|\(|\[|\{|>)"?(.*?)"?(\)\)|\]\)|\)\]|\]\]|\}\}|\)|\]|\}))?(?::(\d+))?$`)
-	blockEdge = regexp.MustCompile(`^([\w-]+)\s*(?:--\s*"([^"]*)"\s*)?(-->|---|==>|-\.->)\s*([\w-]+)$`)
+	blockTok   = regexp.MustCompile(`^([\w-]+)(?:(\(\(|\(\[|\[\(|\[\[|\{\{|\(|\[|\{|>)"?(.*?)"?(\)\)|\]\)|\)\]|\]\]|\}\}|\)|\]|\}))?(?::(\d+))?$`)
+	blockArrow = regexp.MustCompile(`^([\w-]+)<\["?(.*?)"?\]>\(([a-z, ]+)\)(?::(\d+))?$`)
+	blockEdge  = regexp.MustCompile(`^([\w-]+)\s*(?:--\s*"([^"]*)"\s*)?(-->|---|==>|-\.->)\s*([\w-]+)$`)
 )
 
 func parseBlockTokens(line string) []string {
@@ -57,6 +60,32 @@ func parseBlockTokens(line string) []string {
 		out = append(out, line[start:])
 	}
 	return out
+}
+
+// arrowText is the label of a block arrow with a head for each direction,
+// or "" when one isn't known.
+func arrowText(text, dirs string) string {
+	var left, right []string
+	for _, d := range strings.Split(dirs, ",") {
+		switch strings.TrimSpace(d) {
+		case "left":
+			left = append(left, "◄")
+		case "right":
+			right = append(right, "►")
+		case "up":
+			right = append(right, "▲")
+		case "down":
+			right = append(right, "▼")
+		case "x":
+			left, right = append(left, "◄"), append(right, "►")
+		case "y":
+			right = append(right, "▲", "▼")
+		default:
+			return ""
+		}
+	}
+	text = strings.Join(append(append(left, text), right...), " ")
+	return strings.TrimSpace(spaceRuns.ReplaceAllString(text, " "))
 }
 
 func renderBlock(_, rest string, opt Options, sk *skips) (*Picture, string, error) {
@@ -135,6 +164,15 @@ func renderBlock(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 				}
 				cur.items = append(cur.items, &blockItem{space: true, span: max(1, n)})
 				continue
+			}
+			if m := blockArrow.FindStringSubmatch(tok); m != nil {
+				if text := arrowText(strings.Join(label(m[2]), " "), m[3]); text != "" {
+					n, _ := strconv.Atoi(m[4])
+					it := &blockItem{id: m[1], text: []string{text}, span: max(1, n), arrow: true}
+					cur.items = append(cur.items, it)
+					all[it.id] = it
+					continue
+				}
 			}
 			m := blockTok.FindStringSubmatch(tok)
 			if m == nil {
@@ -235,6 +273,8 @@ func renderBlock(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 		for _, it := range g.items {
 			switch {
 			case it.space:
+			case it.arrow:
+				cv.text(it.x+(it.w-width(it.text[0]))/2, it.y+1, it.text[0], RoleArrow, "", true)
 			case it.children != nil:
 				cv.box(it.x, it.y, it.w, it.h, lineSolid, true, false, RoleCluster, "")
 				if it.children.title != "" {

@@ -258,6 +258,7 @@ static KINDS: LazyLock<BTreeMap<&'static str, (&'static str, Renderer)>> = LazyL
 /// can't be drawn are listed in [`Picture::skipped`].
 pub fn render(src: &str, opt: &Options) -> Result<Picture, Error> {
     let (body, title, lines) = clean_lines(src);
+    let (body, lines) = join_labels(&body, &lines);
     let (header, rest, at) = detect(&body);
     if header.is_empty() {
         return Err(Error::Empty);
@@ -265,7 +266,7 @@ pub fn render(src: &str, opt: &Options) -> Result<Picture, Error> {
     let Some(&(name, draw)) = KINDS.get(header.as_str()) else {
         return Err(Error::Unsupported(header));
     };
-    let mut sk = Skips::new(lines, at + 1);
+    let mut sk = Skips::new(lines, at + 1, config_of(src));
     let drawn = draw(&body, &rest, opt, &mut sk);
     let skipped = sk.sorted();
     if let (Err(Error::Empty), Some(s)) = (&drawn, skipped.first()) {
@@ -362,6 +363,44 @@ fn clean_lines(src: &str) -> (String, String, Vec<usize>) {
         i += 1;
     }
     (lines.join("\n"), title, nos)
+}
+
+/// The front matter and directives of a source, for the few settings that
+/// change what a diagram says.
+fn config_of(src: &str) -> String {
+    let src = src.replace("\r\n", "\n");
+    let front = FRONTMATTER.find(&src).map_or("", |m| m.as_str());
+    let directives: Vec<&str> = DIRECTIVE.find_iter(&src).map(|m| m.as_str()).collect();
+    format!("{front}{}", directives.join("\n"))
+}
+
+re::lazy_re!(LABEL_START, r#"[\[({|>]\s*"[^"]*$"#);
+re::lazy_re!(LABEL_END, r#"^[^"]*"\s*[\])}|]"#);
+
+/// Puts a quoted label that runs over several lines on one line, with <br>
+/// for its line breaks, since parsers read line by line. `nos` holds the
+/// source line of each line.
+fn join_labels(body: &str, nos: &[usize]) -> (String, Vec<usize>) {
+    let lines: Vec<&str> = body.split('\n').collect();
+    let (mut out, mut at) = (vec![], vec![]);
+    let mut i = 0;
+    while i < lines.len() {
+        let mut l = lines[i].to_string();
+        // A source of only front matter has no lines to number.
+        at.push(nos.get(i).copied().unwrap_or(0));
+        while l.matches('"').count() % 2 == 1 && LABEL_START.is_match(&l) {
+            let end = (i + 1..lines.len()).find(|&j| lines[j].contains('"'));
+            let Some(end) = end.filter(|&j| LABEL_END.is_match(lines[j])) else { break }; // a stray quote, not a label
+            for line in &lines[i + 1..=end] {
+                l += "<br>";
+                l += line.trim();
+            }
+            i = end;
+        }
+        out.push(l);
+        i += 1;
+    }
+    (out.join("\n"), at)
 }
 
 /// The diagram's header (its first word), the text after the header line,

@@ -4,7 +4,6 @@ import (
 	"math"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -38,8 +37,8 @@ func renderSankey(_, rest string, opt Options, sk *skips) (*Picture, string, err
 			sk.add(i, line)
 			continue
 		}
-		v, err := strconv.ParseFloat(strings.TrimSpace(cols[2]), 64)
-		if err != nil {
+		v, ok := parseNumber(strings.TrimSpace(cols[2]))
+		if !ok {
 			sk.add(i, line)
 			continue
 		}
@@ -150,7 +149,9 @@ func renderRadar(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 	var values [][]float64
 	title := ""
 	maxV := 0.0
-	for n, raw := range strings.Split(rest, "\n") {
+	lines := strings.Split(rest, "\n")
+	var curveLines []int
+	for n, raw := range lines {
 		line := strings.TrimSpace(raw)
 		word, _, _ := strings.Cut(line, " ")
 		switch {
@@ -165,37 +166,42 @@ func renderRadar(_, rest string, opt Options, sk *skips) (*Picture, string, erro
 				}
 			}
 		case strings.HasPrefix(line, "max "):
-			maxV, _ = strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(line, "max")), 64)
+			maxV, _ = parseNumber(strings.TrimSpace(strings.TrimPrefix(line, "max")))
 		case radarCurve.MatchString(line):
-			m := radarCurve.FindStringSubmatch(line)
-			curves = append(curves, item{m[1], orStr(m[2], m[1])})
-			vals := make([]float64, len(axes))
-			used := true // every value found its axis
-			for i, v := range splitTopLevel(m[3], ',') {
-				v = strings.TrimSpace(v)
-				set := func(j int, s string) bool {
-					f, err := strconv.ParseFloat(s, 64)
-					vals[j] = f
-					return err == nil
-				}
-				ok := false
-				if k, val, keyed := strings.Cut(v, ":"); keyed { // axis: value
-					for j, a := range axes {
-						if a.id == strings.TrimSpace(k) {
-							ok = set(j, strings.TrimSpace(val))
-						}
-					}
-				} else if i < len(vals) {
-					ok = set(i, v)
-				}
-				used = used && ok
-			}
-			values = append(values, vals)
-			if !used {
-				sk.add(n, line)
-			}
+			curveLines = append(curveLines, n)
 		case word == "min" || word == "ticks" || word == "graticule" || word == "showLegend":
 		default:
+			sk.add(n, line)
+		}
+	}
+	// Axes may follow the curves that use them.
+	for _, n := range curveLines {
+		line := strings.TrimSpace(lines[n])
+		m := radarCurve.FindStringSubmatch(line)
+		curves = append(curves, item{m[1], orStr(m[2], m[1])})
+		vals := make([]float64, len(axes))
+		used := true // every value found its axis
+		for i, v := range splitTopLevel(m[3], ',') {
+			v = strings.TrimSpace(v)
+			set := func(j int, s string) bool {
+				f, ok := parseNumber(s)
+				vals[j] = f
+				return ok
+			}
+			ok := false
+			if k, val, keyed := strings.Cut(v, ":"); keyed { // axis: value
+				for j, a := range axes {
+					if a.id == strings.TrimSpace(k) {
+						ok = set(j, strings.TrimSpace(val))
+					}
+				}
+			} else if i < len(vals) {
+				ok = set(i, v)
+			}
+			used = used && ok
+		}
+		values = append(values, vals)
+		if !used {
 			sk.add(n, line)
 		}
 	}
@@ -273,9 +279,9 @@ func renderTreemap(_, rest string, opt Options, sk *skips) (*Picture, string, er
 		}
 		n := &tnode{name: strings.Trim(strings.TrimSpace(name), `"`), indent: indent}
 		if hasVal {
-			var err error
-			n.value, err = strconv.ParseFloat(strings.TrimSpace(val), 64)
-			if err != nil && !treemapClass.MatchString(val) {
+			var ok bool
+			n.value, ok = parseNumber(strings.TrimSpace(val))
+			if !ok && !treemapClass.MatchString(val) {
 				sk.add(i, t)
 			}
 		}

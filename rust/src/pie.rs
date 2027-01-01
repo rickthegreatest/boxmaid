@@ -1,6 +1,7 @@
 //! Pie charts, drawn as horizontal bars, largest first.
 
 use crate::canvas::Canvas;
+use crate::charts::parse_f64;
 use crate::entities::format_number;
 use crate::re::lazy_re;
 use crate::skips::Skips;
@@ -29,11 +30,9 @@ pub(crate) fn render(body: &str, _rest: &str, opt: &Options, sk: &mut Skips) -> 
             continue;
         }
         if let Some(m) = PIE_SLICE.captures(line) {
-            if let Ok(v) = m[2].parse::<f64>() {
-                if v > 0.0 && v.is_finite() {
-                    slices.push((m[1].to_string(), v));
-                    continue;
-                }
+            if let Some(v) = parse_f64(&m[2]).filter(|&v| v > 0.0) {
+                slices.push((m[1].to_string(), v));
+                continue;
             }
         }
         sk.add(i, line);

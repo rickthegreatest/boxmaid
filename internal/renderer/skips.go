@@ -17,6 +17,7 @@ type Skipped struct {
 type skips struct {
 	lines  []int // source line of each body line
 	offset int   // body index of the parser's first line
+	config string
 	list   []Skipped
 }
 

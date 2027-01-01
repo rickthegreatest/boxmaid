@@ -11,12 +11,14 @@ pub(crate) struct Skips {
     pub lines: Vec<usize>,
     /// Body index of the parser's first line.
     pub offset: usize,
+    /// Front matter and directives.
+    pub config: String,
     list: Vec<Skipped>,
 }
 
 impl Skips {
-    pub fn new(lines: Vec<usize>, offset: usize) -> Skips {
-        Skips { lines, offset, list: vec![] }
+    pub fn new(lines: Vec<usize>, offset: usize, config: String) -> Skips {
+        Skips { lines, offset, config, list: vec![] }
     }
 
     pub fn add(&mut self, i: usize, text: &str) {

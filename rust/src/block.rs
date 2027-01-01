@@ -1,6 +1,7 @@
 //! Block diagrams put blocks on the grid their source describes: "columns
 //! 3", blocks that span columns ("a:2"), empty space, and nested blocks
-//! with columns of their own. Edges run through the gaps between rows,
+//! with columns of their own. A block arrow is its label beside
+//! arrowheads, without a box. Edges run through the gaps between rows,
 //! each on its own track.
 
 use std::collections::HashMap;
@@ -19,6 +20,8 @@ struct Item {
     span: i64,
     space: bool,
     shape: Shape,
+    /// Text without a box: id<["text"]>(right).
+    arrow: bool,
     /// A nested block's grid.
     children: Option<usize>,
     // placed
@@ -36,6 +39,7 @@ struct Grid {
 }
 
 lazy_re!(BLOCK_TOK, r#"^([\w-]+)(?:(\(\(|\(\[|\[\(|\[\[|\{\{|\(|\[|\{|>)"?(.*?)"?(\)\)|\]\)|\)\]|\]\]|\}\}|\)|\]|\}))?(?::(\d+))?$"#);
+lazy_re!(BLOCK_ARROW, r#"^([\w-]+)<\["?(.*?)"?\]>\(([a-z, ]+)\)(?::(\d+))?$"#);
 lazy_re!(BLOCK_EDGE, r#"^([\w-]+)\s*(?:--\s*"([^"]*)"\s*)?(-->|---|==>|-\.->)\s*([\w-]+)$"#);
 
 /// Splits on spaces outside brackets and quotes.
@@ -61,6 +65,30 @@ fn parse_block_tokens(line: &str) -> Vec<&str> {
         out.push(&line[start..]);
     }
     out
+}
+
+/// The label of a block arrow with a head for each direction, or None when
+/// one isn't known.
+fn arrow_text(text: &str, dirs: &str) -> Option<String> {
+    let (mut left, mut right) = (vec![], vec![]);
+    for d in dirs.split(',') {
+        match d.trim() {
+            "left" => left.push("◄"),
+            "right" => right.push("►"),
+            "up" => right.push("▲"),
+            "down" => right.push("▼"),
+            "x" => {
+                left.push("◄");
+                right.push("►");
+            }
+            "y" => right.extend(["▲", "▼"]),
+            _ => return None,
+        }
+    }
+    left.push(text);
+    left.extend(right);
+    let words = left.iter().flat_map(|s| s.split([' ', '\t'])).filter(|w| !w.is_empty());
+    Some(words.collect::<Vec<_>>().join(" "))
 }
 
 struct Link {
@@ -130,6 +158,10 @@ impl Board {
                     cv.text(it.x + 2, it.y, &format!(" {title} "), Role::ClusterTitle, "", true);
                 }
                 self.draw(cv, ch);
+                continue;
+            }
+            if it.arrow {
+                cv.text(it.x + (it.w - width(&it.text[0])) / 2, it.y + 1, &it.text[0], Role::Arrow, "", true);
                 continue;
             }
             let round = matches!(it.shape, Shape::Round | Shape::Stadium | Shape::Circle | Shape::Cylinder);
@@ -216,6 +248,16 @@ pub(crate) fn render(_body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> 
                 b.items.push(Item { space: true, span: 1.max(n), ..Default::default() });
                 b.grids[cur].items.push(b.items.len() - 1);
                 continue;
+            }
+            if let Some(m) = BLOCK_ARROW.captures(tok) {
+                if let Some(text) = arrow_text(&label(&m[2]).join(" "), &m[3]) {
+                    let span = 1.max(atoi(group(&m, 4)).unwrap_or(0));
+                    let it = Item { id: m[1].to_string(), text: vec![text], span, arrow: true, ..Default::default() };
+                    all.insert(it.id.clone(), b.items.len());
+                    b.grids[cur].items.push(b.items.len());
+                    b.items.push(it);
+                    continue;
+                }
             }
             let Some(m) = BLOCK_TOK.captures(tok) else {
                 sk.add(i, tok);

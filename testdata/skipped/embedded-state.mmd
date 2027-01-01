@@ -1,0 +1,7 @@
+stateDiagram-v2
+  [*] --> checkout
+  mermaid checkout["Checkout"] {
+    flowchart LR
+      Cart --> Pay{ok?}
+  }
+  checkout --> [*]

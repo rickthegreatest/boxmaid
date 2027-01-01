@@ -1,4 +1,4 @@
-4	arrow<["text"]>(right)
+4	arrow<["text"]>(sideways)
 6	a --> missing
 7	columns many
 8	end

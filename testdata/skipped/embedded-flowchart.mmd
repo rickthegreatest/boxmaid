@@ -1,0 +1,8 @@
+flowchart LR
+  Start --> auth
+  mermaid auth["Auth handshake"] {
+    sequenceDiagram
+      Client->>IdP: {hi}
+  }
+  auth --> Done
+  mermaid never["Not closed"] {

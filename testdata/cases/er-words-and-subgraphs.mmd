@@ -1,0 +1,13 @@
+erDiagram
+  subgraph sales [Sales]
+    CUSTOMER:::hot {
+      int id PK
+    }
+    subgraph "Back office"
+      ORDER
+    end
+  end
+  CUSTOMER 1 to zero or more ORDER : places
+  ORDER:::hot one or many optionally to only one INVOICE:::cold : "billed on"
+  INVOICE many(0)--0+ PAYMENT : "paid by"
+  classDef hot fill:#f96

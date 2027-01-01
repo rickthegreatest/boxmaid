@@ -18,17 +18,18 @@ boxmaid reads Mermaid source and draws only what fits in a terminal. A statement
 
 ### Front matter, directives and comments
 
-- Front matter: a `---` block at the very start of the source. Only `title:` is read; surrounding quotes are removed. Any other key, including `config:`, is ignored.
+- Front matter: a `---` block at the very start of the source. Only `title:` is read; surrounding quotes are removed. Other keys are ignored, including `config:` with one exception: the git graph's `mainBranchName`.
 - If the front matter has a title, it replaces a title given inside the diagram (`title …` in a gantt, pie and so on).
-- `%%{init: …}%%` directives are removed wherever they are, including ones that span several lines. Their settings (theme, layout options, …) have no effect.
+- `%%{init: …}%%` directives are removed wherever they are, including ones that span several lines. Their settings (theme, layout options, …) have no effect, except the git graph's `mainBranchName`.
 - `accTitle`, `accDescr` and `accDescr { … }` blocks are ignored.
-- `%%` comments are removed when they take a whole line. A `%%` after other text on the same line is not treated as a comment.
+- `%%` comments are removed when they take a whole line. A `%%` after other text on the same line is a comment only in state diagrams.
 
 ### Labels
 
 These rules apply to node, edge, message and note text in flowchart, state, class, ER (relationship labels), C4, sequence, mindmap, block and kanban (card text). The other diagrams print their text as written.
 
 - A label wrapped in `"…"` or `` `…` `` has the quotes or backticks removed, so Markdown strings such as `` "`**bold** text`" `` work.
+- A quoted label in brackets can run over several lines, in any diagram: `` A["`first⏎second`"] ``.
 - `<br>`, `<br/>` and `<br />` (any case) and a literal `\n` start a new line.
 - Any other HTML tag (`<b>`, `<i>`, `<span …>`, …) is removed and its text kept.
 - Mermaid's entity codes are decoded: named ones such as `#quot;` and `#amp;`, and decimal ones such as `#35;`.
@@ -73,7 +74,7 @@ Headers: `flowchart`, `graph`, `flowchart-elk`.
   - `A{{text}}` hexagon
   - `A[/text/]` and `A[\text\]` parallelograms
   - `A[/text\]` and `A[\text/]` trapezoids
-- `A@{ shape: …, label: "…" }`, with the shape names `rect`, `rounded`, `stadium`/`pill`, `subroutine`/`fr-rect`, `cyl`/`database`/`db`, `circle`/`circ`, `dbl-circ`/`double-circle`, `diam`/`diamond`/`decision`/`question`, `hex`/`hexagon`/`prepare`, `lean-r`/`in-out`, `lean-l`/`out-in`, `trap-b`, `trap-t`, `text` (no border), `odd`, `start`/`sm-circ` (a dot), `stop`/`fr-circ` (a ringed dot). Any other shape name gives a rectangle.
+- `A@{ shape: …, label: "…" }`, with the shape names `rect`, `rounded`, `stadium`/`pill`, `subroutine`/`fr-rect`, `cyl`/`database`/`db`, `circle`/`circ`, `dbl-circ`/`double-circle`, `diam`/`diamond`/`decision`/`question`, `hex`/`hexagon`/`prepare`, `lean-r`/`in-out`, `lean-l`/`out-in`, `trap-b`, `trap-t`, `text` (no border), `odd`, `start`/`sm-circ` (a dot), `stop`/`fr-circ` (a ringed dot). Any other shape name gives a rectangle. It can also follow a shape: `A["text"]@{ … }`.
 - Edges:
   - `-->` arrow
   - `---` line
@@ -95,6 +96,7 @@ Ignored / not drawn:
 - `linkStyle`, `click`, `callback`, `interpolate`, `accTitle`, `accDescr`
 - Edge properties (`e1@{ animate: true }`, `curve`, …)
 - `icon`, `img` and other `@{ … }` keys besides `shape` and `label`
+- The contents of an embedded diagram, `mermaid id["Title"] { … }`. Its node is drawn, and the line is reported.
 
 ## State diagram
 
@@ -114,6 +116,7 @@ Ignored / not drawn:
 
 - `--` concurrency separators: the regions are not divided
 - `classDef`, `class`, `hide`, `scale`, `accTitle`, `accDescr`
+- The contents of an embedded diagram, `mermaid id["Title"] { … }`. Its state is drawn, and the line is reported.
 
 ## Class diagram
 
@@ -121,9 +124,10 @@ Headers: `classDiagram`, `classDiagram-v2`.
 
 - `class A`, `class A { … }`, and a bare `A` on its own line.
 - `class A["Label"]` shows `Label` instead of the id.
+- A name in backquotes can hold spaces and symbols, wherever a name is used: `` class `Animal Class!` ``.
 - Generics: `class List~T~` and `~T~` in members are shown as `<T>`.
 - Members inside braces or as `A : member`. A member with `(` goes in the methods compartment and any other member goes in the attributes compartment. Trailing `$` (static) and `*` (abstract) markers are removed.
-- Annotations: `<<interface>> A`, or `<<interface>>` inside the class body. They are shown as `«interface»` above the name.
+- Annotations: `<<interface>> A`, `class A <<interface>>`, or `<<interface>>` inside the class body. They are shown as `«interface»` above the name.
 - Relations:
   - `<|--` and `--|>` inheritance (hollow triangle)
   - `*--` and `--*` composition (filled diamond)
@@ -132,6 +136,7 @@ Headers: `classDiagram`, `classDiagram-v2`.
   - `--` link
   - `..|>`, `<|..`, `..>`, `<..`, `*..`, `o..` and `..` are the dotted forms
   - `()--` and `--()` lollipop (circle)
+  - any of these at both ends, such as `<|--|>` or `*--o`
 - Cardinalities are written next to each end: `A "1" --> "*" B`.
 - A relation label goes after the colon: `A --> B : uses`.
 - `note "text"` makes a free-standing note. `note for A "text"` joins the note to a class with a dotted line.
@@ -149,14 +154,17 @@ Header: `erDiagram`.
 
 - `A ||--o{ B : label`. The label after the colon is required and its quotes are removed.
 - End markers are written as cardinalities: `||` is `1`, `|o`/`o|` is `0..1`, `}o`/`o{` is `0..*` and `}|`/`|{` is `1..*`.
-- `--` (identifying) is a solid line and `..` (non-identifying) is dotted.
+- Or in words: `A only one to zero or more B : label`, with `only one`/`1`, `zero or one`/`one or zero`, `one or more`/`one or many`/`many(1)`/`1+` and `zero or more`/`zero or many`/`many(0)`/`0+`.
+- `--` and `to` (identifying) are a solid line, and `..` and `optionally to` (non-identifying) a dotted one.
+- `subgraph id [title]` … `end` draws a frame, written as in a [flowchart](#flowchart). Subgraphs can nest and have their own `direction`.
 - Entity names may be quoted. `A["Label"]` shows `Label` instead of the name.
 - Attributes inside `A { … }`: `type name`, optionally followed by keys (`PK`, `FK`, `UK`, comma-separated) and a `"comment"`. They are shown in aligned columns.
 - `direction`.
 
 Ignored / not drawn:
 
-- Any other line, including `style`, `classDef`, `class` and `accTitle`
+- `style`, `classDef`, `class`, `:::name` and `accTitle`
+- Any other line
 - Attribute lines with only one word
 
 ## C4
@@ -207,6 +215,7 @@ Headers: `architecture-beta`, `architecture`.
 Ignored / not drawn:
 
 - Group icons
+- `align row …` and `align column …`
 - Which side an edge leaves from (it only counts toward the overall direction)
 - Lines in any other form
 
@@ -249,12 +258,12 @@ Headers: `block-beta`, `block`.
 - Shapes: `a(text)`, `a((text))`, `a([text])`, `a[(text)]`, `a[[text]]`, `a{text}`, `a{{text}}`, `a>text]`.
 - `space` and `space:N` leave empty cells.
 - Nested blocks: `block`, `block:id`, `block:id:2` and `block:id["Title"]:2`, each closed by `end`. A nested block can have its own `columns`.
+- Block arrows: `id<["text"]>(right)`, with `left`, `right`, `up`, `down`, `x`, `y` or several of them. The text is drawn beside arrowheads, without a box.
 - Edges, one per line: `a --> b`, `a --- b`, `a ==> b` (thick), `a -.-> b` (dotted), and `a -- "label" --> b`. Every edge is drawn with an arrowhead.
 
 Ignored / not drawn:
 
 - `style`, `classDef`, `class`
-- Block arrows (`id<["text"]>(right)`)
 - Width fitting: the diagram is drawn at its natural size
 
 ## Gantt
@@ -268,9 +277,10 @@ Header: `gantt`.
   - Two items are the start and the end.
   - Three items are an id, the start and the end.
 - A start is a date or `after id1 id2` (the latest end of the tasks named).
-- An end is a date, a duration (`3d`, `1w`, `12h`, `30m`, `10s`, `100ms`, `2M`, `1y`, with decimals allowed) or `until id` (that task's start).
+- An end is a date, a duration (`3d`, `1w`, `12h`, `30m`, `10s`, `100ms`, `2M`, `1y`, with decimals allowed) or `until id1 id2` (the earliest start of the tasks named).
 - Tags: `done` (muted bar), `active` (accent), `crit` (warning colour) and `milestone` (drawn as ◆). A task that ends where it starts is also drawn as ◆.
-- `excludes weekends` stretches day and week durations over weekends.
+- The tag `vert` draws a vertical line at the middle of the task's time, with its name below the chart, instead of a row.
+- `excludes weekends` stretches day and week durations over weekends. With `weekend friday`, those are Friday and Saturday.
 - The date axis switches between times, days and months depending on the span of the chart.
 - A task whose start or end can't be worked out is shown as `?`.
 
@@ -329,7 +339,7 @@ Header: `gitGraph`, optionally followed by `LR:`, `TB:` or `BT:`.
 - `checkout name` and `switch name`.
 - `merge name`, with the options `id:`, `tag:` and `type:`. A merge from an unknown branch, or from a branch without commits, is skipped.
 - `cherry-pick id: "…"` adds a commit tagged `← id`.
-- `main` always exists and is the first lane. Each lane has its own colour from a fixed palette.
+- `main` always exists and is the first lane. `mainBranchName` in the front matter or an `%%{init}%%` directive renames it. Each lane has its own colour from a fixed palette.
 
 Ignored / not drawn:
 
@@ -372,11 +382,13 @@ Headers: `xychart-beta`, `xychart`. Add `horizontal` to the header line for side
 - `y-axis "Title" lo --> hi` sets the value range. Without it, the range runs from the smallest value, or 0, to the largest. Its title is written above the value axis.
 - The x-axis title is written centred under the category labels.
 - `bar [values]` and `line [values]`. Several series are allowed. Bars of different series stand side by side, and line series are points joined by dots. A series name (`bar "Sales" [...]`) is accepted.
+- A value can have a label: `bar [540 "PaLM", 65]`. It is written above its bar or point, or next to it in a horizontal chart.
 - Horizontal charts give each category a row per bar series, with its value at the end. Line series are points joined across the categories. The x-axis title heads the category names, and the y-axis title is centred under the bars.
 
 Ignored / not drawn:
 
 - Series names
+- A series with a value that isn't a decimal number. The whole line is left out and reported.
 
 ## Kanban
 

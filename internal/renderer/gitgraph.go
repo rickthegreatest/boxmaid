@@ -31,7 +31,10 @@ type gitBranch struct {
 	seen  int // creation order
 }
 
-var gitOpt = regexp.MustCompile(`(\w+)\s*:\s*("[^"]*"|\S+)`)
+var (
+	gitOpt  = regexp.MustCompile(`(\w+)\s*:\s*("[^"]*"|\S+)`)
+	gitMain = regexp.MustCompile(`mainBranchName["']?\s*:\s*["']?([^"'\s,}]+)`)
+)
 
 var gitColors = []string{"#4f9cff", "#3ddc84", "#ffb547", "#d58cff", "#ff6b6b", "#4fd6d6", "#ff8fc7", "#a3e635"}
 
@@ -45,8 +48,12 @@ func renderGitGraph(body, rest string, opt Options, sk *skips) (*Picture, string
 			dir = "BT"
 		}
 	}
-	branches := []*gitBranch{{name: "main", head: -1, first: -1}}
-	byName := map[string]int{"main": 0}
+	trunk := "main"
+	if m := gitMain.FindStringSubmatch(sk.config); m != nil {
+		trunk = m[1]
+	}
+	branches := []*gitBranch{{name: trunk, head: -1, first: -1}}
+	byName := map[string]int{trunk: 0}
 	cur := 0
 	var commits []*gitCommit
 	opts := func(s string) map[string]string {

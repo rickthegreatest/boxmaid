@@ -1,0 +1,8 @@
+kind: mindmap
+title: 
+
++---------------+
+| Root with     |
+| a second line |
++-------+-------+
+        +-- Child

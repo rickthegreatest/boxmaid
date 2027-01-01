@@ -21,6 +21,7 @@ use crate::{Drawn, Error, Options, Picture, Role};
 /// Colours for lanes and series, in order.
 pub(crate) const GIT_COLORS: [&str; 8] = ["#4f9cff", "#3ddc84", "#ffb547", "#d58cff", "#ff6b6b", "#4fd6d6", "#ff8fc7", "#a3e635"];
 
+lazy_re!(GIT_MAIN, r#"mainBranchName["']?\s*:\s*["']?([^"'\s,}]+)"#);
 lazy_re!(GIT_OPT, r#"(\w+)\s*:\s*("[^"]*"|\S+)"#);
 
 #[derive(Default)]
@@ -66,8 +67,9 @@ pub(crate) fn render(body: &str, rest: &str, opt: &Options, sk: &mut Skips) -> D
             _ => {}
         }
     }
-    let mut branches = vec![Branch { name: "main".into(), order: 0, head: None, first: None }];
-    let mut by_name: HashMap<String, usize> = HashMap::from([("main".to_string(), 0)]);
+    let trunk = GIT_MAIN.captures(&sk.config).map_or("main".to_string(), |m| m[1].to_string());
+    let mut branches = vec![Branch { name: trunk.clone(), order: 0, head: None, first: None }];
+    let mut by_name: HashMap<String, usize> = HashMap::from([(trunk, 0)]);
     let mut cur = 0usize;
     let mut commits: Vec<Commit> = vec![];
     let add = |c: Commit, cur: usize, branches: &mut Vec<Branch>, commits: &mut Vec<Commit>| {

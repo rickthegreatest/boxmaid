@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -80,4 +81,19 @@ func formatNumber(v float64) string {
 	s := strconv.FormatFloat(v, 'f', 2, 64)
 	s = strings.TrimRight(s, "0")
 	return strings.TrimSuffix(s, ".")
+}
+
+var decimal = regexp.MustCompile(`^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$`)
+
+// parseNumber reads a finite decimal number: not "inf", "nan", hexadecimal
+// or one too large to draw.
+func parseNumber(s string) (float64, bool) {
+	if !decimal.MatchString(s) {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
 }
