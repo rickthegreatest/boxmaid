@@ -15,6 +15,7 @@ Everything else:
 - Add `-json`, which prints one JSON object per input with the drawing, its size, skipped statements and errors.
 - Accept flags after filenames, and print requested `-help` on stdout.
 - Fix crashes in the Go implementation on a git graph with `merge` or `branch` and no name, and on a radar chart with an `axis` line after a `curve`.
+- Fix class relations written without spaces when a name ends or starts with `o`, such as `Todo-->Item`.
 - Honour `autonumber off` in sequence diagrams, and ignore the contents of `accDescr { … }` blocks.
 - Entity relationship diagrams: cardinalities in words (`only one to zero or more`), `subgraph`, and `:::class`.
 - Class diagrams: names in backquotes, `class A <<interface>>`, and heads at both ends (`<|--|>`).
